@@ -88,6 +88,8 @@ def log_summary(path):
                 commands.append(line)
             if "manifest " in lower and "still dirty" in lower:
                 counts["Ninja manifest regeneration failures"]+=1
+            if "filename too long" in lower or "path too long" in lower:
+                counts["Path length failures"]+=1
             if "unable to resolve constructor" in lower: counts["Instruction decoding errors"]+=1
             if "invalid instruction address" in lower: counts["Invalid instruction addresses"]+=1
             if "non-existing memory" in lower: counts["Invalid memory references"]+=1

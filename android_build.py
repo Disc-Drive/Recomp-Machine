@@ -114,10 +114,10 @@ def apks(root):
             for p in Path(root).glob("**/build/outputs/apk/**/*.apk") if p.is_file()}
 
 def build(project, folder, sdk_choice, java_choice, cancel, log, notify,
-          gradle_args=(), required_library=None, gradle_executable=None):
+          gradle_args=(), required_library=None, gradle_executable=None, env_override=None):
     root = gradle_root(folder, allow_no_wrapper=bool(gradle_executable))
     sdk, java = sdk_root(sdk_choice), java_root(java_choice)
-    env = environment(sdk,java)
+    env = environment(sdk,java) if env_override is None else dict(env_override)
     before = apks(root)
     notify("Building Android APK")
     # Run the project's trusted wrapper from its own working directory.

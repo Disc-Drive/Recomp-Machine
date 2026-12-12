@@ -202,7 +202,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
         if cancel.is_set():return CANCELLED
         notify(stage)
         return core.run_command(args,cwd,log,timeout=timeout,cancel=cancel,
-            append=True,env_override=env)
+            append=True,env_override=ps2_host.dependency_environment(dependencies.environment() if env is None else env))
     if not (root/".git").is_dir():
         if root.exists() and any(root.iterdir()):
             raise ValueError("Incomplete PS2Recomp checkout: "+str(root))
@@ -224,8 +224,13 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     if git_text(root,"rev-parse","HEAD")!=REVISION:
         raise ValueError("Unexpected PS2Recomp revision")
     tracked=git_text(root,"diff","--name-only","HEAD").splitlines()
-    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle"}:
+    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE}:
         raise ValueError("Managed PS2Recomp checkout has unexpected local changes")
+    original=git_text(root,"show","HEAD:"+ps2_host.HOST_CMAKE)
+    patched=ps2_host.dependency_source(original)+"\n"
+    host_cmake=root/ps2_host.HOST_CMAKE
+    if host_cmake.read_text(encoding="utf-8")!=patched:
+        host_cmake.write_text(patched,encoding="utf-8")
     host=root/ps2_host.HOST_DIRECTORY
     rc=run("Configuring PS2 host tools",ps2_host.configure_command(root),root)
     if rc:return rc,[],{}
@@ -279,7 +284,8 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     device_root="/storage/emulated/0/Android/data/"+package+"/files"
     rc,paths=android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
         gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,),
-        required_library="libps2EntryRunner.so",gradle_executable=str(gradle))
+        required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
+        env_override=ps2_host.dependency_environment(env))
     result={"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
         "package":package,"device_root":device_root,"generated_units":count,
         "analysis":"Custom function map" if config else "Upstream heuristic analyzer",
