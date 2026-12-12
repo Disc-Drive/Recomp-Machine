@@ -43,7 +43,7 @@ class CoreTests(unittest.TestCase):
 
     def test_project_and_source(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
+            root=Path(d).resolve()
             binary=root/"test.gba"; binary.write_bytes(b"sample")
             p=core.new_project(str(root/"project"),str(binary))
             self.assertEqual(core.open_project(p),(p,str(binary)))

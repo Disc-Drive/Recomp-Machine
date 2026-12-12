@@ -8,7 +8,7 @@ class PS2PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t)
             settings=root/"CMakeSettings.json"
-            settings.write_text("\ufeff{}")
+            settings.write_text("\ufeff{}", encoding="utf-8")
             cmake=root/"CMakeLists.txt"
             cmake.write_text("project(test)")
             p.remove_desktop_settings(root)

@@ -47,7 +47,7 @@ class DependencyTests(unittest.TestCase):
 
     def test_extract_and_cache(self):
         with tempfile.TemporaryDirectory() as t:
-            root=Path(t); dest=root/"ghidra-test";dest.mkdir()
+            root=Path(t).resolve(); dest=root/"ghidra-test";dest.mkdir()
             archive=root/"good.zip"
             with zipfile.ZipFile(archive,"w") as z:z.writestr("support/analyzeHeadless.bat","echo test")
             d.safe_extract(archive,dest)
