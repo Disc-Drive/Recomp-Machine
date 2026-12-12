@@ -166,8 +166,19 @@ def publish(notes):
               "--notes", notes or "Recomp Machine " + tag)
 
 def latest():
-    data = json.loads(gh("release", "view", "--repo", REPO,
-        "--json", "tagName,isDraft,isPrerelease,assets,url,body"))
+    try:
+        data = json.loads(gh("release", "view", "--repo", REPO,
+            "--json", "tagName,isDraft,isPrerelease,assets,url,body"))
+    except RuntimeError as exc:
+        if str(exc).strip().splitlines()[-1:] != ["release not found"]:
+            raise
+        # Confirm that GitHub allows listing releases before reporting an empty result.
+        releases = json.loads(gh("release", "list", "--repo", REPO,
+            "--exclude-drafts", "--exclude-pre-releases", "--limit", "1", "--json", "tagName"))
+        if not releases:
+            return None
+        data = json.loads(gh("release", "view", releases[0]["tagName"], "--repo", REPO,
+            "--json", "tagName,isDraft,isPrerelease,assets,url,body"))
     if data["isDraft"] or data["isPrerelease"]:
         raise RuntimeError("No stable published release selected.")
     tag = data["tagName"]

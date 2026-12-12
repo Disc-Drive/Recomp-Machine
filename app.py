@@ -275,6 +275,8 @@ class App(tk.Tk):
         self.btn(row, "Test inference", self.test_model)
         self.field(ai_settings, "Max output tokens", self.vars["max_tokens"])
         self.field(ai_settings, "Timeout in seconds", self.vars["timeout"])
+        ttk.Checkbutton(ai_settings, text="Review PS2 instructions with AI before building",
+            variable=self.vars["ps2_review"], onvalue="true", offvalue="false").pack(anchor="w")
         self.field(tool_settings, "Ghidra folder", self.vars["ghidra"], lambda: self.choose(self.vars["ghidra"], True))
         row = ttk.Frame(tool_settings); row.pack(fill="x")
         self.btn(row, "Check Ghidra", self.check_ghidra)
@@ -571,7 +573,8 @@ class App(tk.Tk):
         model=self.vars["model"].get().strip()
         if model and workflow.profile(options,binary)==ps2_android.PROFILE:
             try:
-                options=dict(options,review=(self.client(),model,int(self.vars["max_tokens"].get())))
+                options=dict(options,review=(self.client(),model,int(self.vars["max_tokens"].get())),
+                             ps2_review=self.vars["ps2_review"].get()=="true")
             except ValueError:
                 self.note("Check local AI settings. Continuing without AI review.")
         self.task("Building game",lambda:workflow.run(project,binary,options,sdk,java,cancel,log,self.workflow_events.put),done,diagnose=True)
@@ -935,6 +938,7 @@ class App(tk.Tk):
             self.global_stop.configure(state="disabled")
             for button in self.buttons:
                 button.configure(state="normal")
+            self.release_panel.refresh_install()
             if error:
                 error = error[0]
                 if self.native_cancel is not None:

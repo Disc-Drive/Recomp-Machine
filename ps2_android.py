@@ -154,6 +154,21 @@ def replace_once(source,old,new):
         raise RuntimeError("Pinned PS2Recomp source layout changed")
     return source.replace(old,new,1)
 
+# A single huge translated function can take hours in the optimizer.
+# Keep normal flags for the runtime and the large registration table.
+LARGE_FUNCTION_OPTIONS = """
+if(ANDROID)
+    foreach(unit IN LISTS RECOMP_GENERATED)
+        if(unit MATCHES "/sub_[^/]+[.]cpp$")
+            file(SIZE "${unit}" unit_bytes)
+            if(unit_bytes GREATER_EQUAL 1048576)
+                set_property(SOURCE "${unit}" APPEND PROPERTY COMPILE_OPTIONS -O0 -g0)
+            endif()
+        endif()
+    endforeach()
+endif()
+"""
+
 def configure_runner(root,package):
     # Start from the exact upstream tracked files, not earlier generated patches.
     cmake_path="ps2xRuntime/CMakeLists.txt"
@@ -162,7 +177,7 @@ def configure_runner(root,package):
     cmake=replace_once(cmake,anchor,
         'list(REMOVE_ITEM RUNNER_SRC_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/register_functions.cpp")\n'
         'file(GLOB RECOMP_GENERATED CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/recomp-generated/*.cpp")\n'
-        'list(APPEND RUNNER_SRC_FILES ${RECOMP_GENERATED})\n'+anchor)
+        'list(APPEND RUNNER_SRC_FILES ${RECOMP_GENERATED})\n'+LARGE_FUNCTION_OPTIONS+anchor)
     anchor2='if(PS2X_ENABLE_RUNNER_UNITY_BUILD)\n'
     cmake=replace_once(cmake,anchor2,
         'target_include_directories(ps2EntryRunner PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/recomp-generated")\n'+anchor2)
@@ -181,7 +196,7 @@ def configure_runner(root,package):
     if (root/gradle_path).read_text(encoding="utf-8")!=changed:
         (root/gradle_path).write_text(changed,encoding="utf-8")
 
-def stage_generated(source,dest):
+def stage_generated(source,dest, deferred=()):
     files=list(source.glob("*.cpp"))
     if not (source/"register_functions.cpp").is_file() or len(files)<2:
         raise RuntimeError("PS2Recomp did not produce game functions")
@@ -193,6 +208,7 @@ def stage_generated(source,dest):
     for old in dest.iterdir():
         if old.is_file() and old.suffix in (".cpp",".h") and old.name not in expected:old.unlink()
     for path in files+headers:
+        if path.name in deferred:continue
         target=dest/path.name
         if not target.is_file() or identity(target)!=identity(path):
             shutil.copyfile(path,target)
@@ -294,15 +310,20 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
             if rc:return rc,[],{}
         rc=run("Translating PS2 machine code",[str(translator),str(cfg)],cwd,timeout=14400)
         if rc:return rc,[],{}
-        count=stage_generated(generated,installed)
-        stamp.write_text(json.dumps(valid),encoding="utf-8")
+
     else:
         notify("Reusing PS2 native source")
-        count=stage_generated(generated,installed)
     notify("Checking PS2 instruction coverage")
     target="Windows" if windows else "Android"
     history=compatibility.History("PS2",REVISION,target,sha)
-    coverage=ps2_review.review(project,installed,sha,options.get("review"),cancel,notify,hybrid=True)
+    # Compare the final instrumented text, never overwrite it with raw source first.
+    sites=list(ps2_review.inspect(generated,cancel))
+    if cancel.is_set():return CANCELLED,[],{}
+    count=stage_generated(generated,installed,{site["source"] for site in sites})
+    if not stamp.exists():stamp.write_text(json.dumps(valid),encoding="utf-8")
+    ai=options.get("review") if options.get("ps2_review") else None
+    coverage=ps2_review.review(project,installed,sha,ai,cancel,notify,hybrid=True,
+                               sites=sites,raw_folder=generated)
     if cancel.is_set():return CANCELLED,[],{}
     notify("Preparing PS2 runtime for dynamically loaded code")
     scheduler=root/ps2_overlay.SCHEDULER

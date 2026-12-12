@@ -1,0 +1,35 @@
+name: Publish Windows 0.10.2
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/windows-0.10.2.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Test and build Windows executable
+        run: python build_windows.py --skip-tool-setup
+      - name: Check release bundle
+        run: |
+          python -c "import release_manager as r, os; assert r.verify_bundle('dist','v0.10.2')['commit']==os.environ['GITHUB_SHA']"
+      - name: Publish and verify release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -eu
+          test "$(gh api repos/$GITHUB_REPOSITORY/commits/main --jq .sha)" = "$GITHUB_SHA"
+          gh release create v0.10.2 dist/RecompMachine.exe dist/release-manifest.json --target "$GITHUB_SHA" --title "Recomp Machine v0.10.2" --notes "Reduces compiler work for large PS2 functions on Android, preserves unchanged generated files on retry, makes AI instruction review optional and improves update checks."
+          gh release download v0.10.2 --dir "$RUNNER_TEMP/verify" --pattern 'RecompMachine.exe' --pattern 'release-manifest.json'
+          cmp dist/RecompMachine.exe "$RUNNER_TEMP/verify/RecompMachine.exe"
+          cmp dist/release-manifest.json "$RUNNER_TEMP/verify/release-manifest.json"
+          gh release view --json tagName,assets --jq '.tagName, .assets[].name'

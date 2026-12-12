@@ -32,7 +32,8 @@ class ReleasePanel:
         ttk.Label(up, textvariable=self.available).pack(anchor="w")
         row = ttk.Frame(up); row.pack(fill="x")
         app.btn(row, "Check for updates", self.check_update)
-        app.btn(row, "Download & install", self.install)
+        self.install_button = app.btn(row, "Download & install", self.install)
+        self.refresh_install()
         app.btn(row, "Roll back previous EXE", self.rollback)
         admin = ttk.LabelFrame(parent, text="Release management", padding=8)
         admin.pack(fill="both", expand=True, pady=6)
@@ -99,12 +100,34 @@ class ReleasePanel:
         self.with_tools(("gh","git"), lambda: self.app.task("Publishing release", lambda: rm.publish(notes),
                       lambda url: self.app.note("Published: " + url)))
 
+    def refresh_install(self):
+        enabled = self.info and rm.newer(self.info["tagName"])
+        if enabled:
+            try:
+                rm.installed_exe()
+            except RuntimeError:
+                enabled = False
+        self.install_button.configure(state="normal" if enabled else "disabled")
+
     def check_update(self):
+        self.info = None
+        self.refresh_install()
+        self.available.set("Not checked")
         def done(info):
             self.info = info
-            tag = info["tagName"]
-            self.available.set(("Update available: " if rm.newer(tag) else "No newer release: ") + tag)
-            self.app.note(self.available.get())
+            self.refresh_install()
+            if not info:
+                status = "No stable Windows release has been published on GitHub."
+            elif not rm.newer(info["tagName"]):
+                status = "No newer Windows release available."
+            else:
+                status = "Update available " + info["tagName"]
+                try:
+                    rm.installed_exe()
+                except RuntimeError:
+                    status += ". Open the packaged Windows EXE to install it."
+            self.available.set(status)
+            self.app.note(status)
         self.with_tools(("gh",), lambda: self.app.task("Checking for updates", rm.latest, done))
 
     def install(self):

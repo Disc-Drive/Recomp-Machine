@@ -32,3 +32,40 @@ class PS2AndroidTests(unittest.TestCase):
                 (src/name).write_text("test")
             self.assertEqual(p.stage_generated(src,dst),1)
             self.assertTrue((dst/"fun.cpp").is_file())
+
+class LargeFunctionTests(unittest.TestCase):
+    def test_per_source_options(self):
+        import json
+        import shutil
+        import subprocess
+        if not all(shutil.which(tool) for tool in ("cmake","ninja","g++")):
+            self.skipTest("Requires CMake, Ninja and g++")
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            sizes={"sub_big.cpp":8361192,"register_functions.cpp":4088551,
+                   "sub_small.cpp":1048575,"sub_edge.cpp":1048576}
+            for name,size in sizes.items():
+                (root/name).write_bytes(b" " * size)
+            (root/"CMakeLists.txt").write_text("""
+cmake_minimum_required(VERSION 3.18)
+project(sample CXX)
+file(GLOB RECOMP_GENERATED "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+""" + p.LARGE_FUNCTION_OPTIONS + """
+add_library(sample STATIC ${RECOMP_GENERATED})
+target_compile_options(sample PRIVATE -O2 -g)
+""")
+            for android in ("ON","OFF"):
+                build=root/android
+                subprocess.run(["cmake","-S",folder,"-B",str(build),"-G","Ninja",
+                    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON","-DANDROID="+android],
+                    check=True,capture_output=True)
+                commands=json.loads((build/"compile_commands.json").read_text())
+                self.assertEqual(len(commands),len(sizes))
+                for item in commands:
+                    name=Path(item["file"]).name
+                    expected=android=="ON" and name in ("sub_big.cpp","sub_edge.cpp")
+                    command=item["command"]
+                    self.assertEqual("-O0" in command,expected)
+                    self.assertEqual("-g0" in command,expected)
+                    if expected:
+                        self.assertLess(command.index("-O2"),command.index("-O0"))
