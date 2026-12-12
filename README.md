@@ -1,4 +1,4 @@
-# Recomp Machine v0.7.1
+# Recomp Machine v0.7.2
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -116,3 +116,7 @@ For Pokémon Emerald, use a matching build of the existing pret/pokeemerald proj
 ### Startup diagnostics
 
 Start Recomp Machine.cmd displays startup stages before the GUI appears. Source validation remains part of executable packaging rather than every app launch. Tool detection runs in a separate worker after the window is created. If startup stalls, `%LOCALAPPDATA%/RecompMachine/startup.log` records the last stage and a stack trace every 20 seconds until the window is ready.
+
+## Output reports
+
+Open Output report from the project page or status bar at any time, including while a task is running. Analysis, reconstruction and native builds open it on completion or failure. The report includes the current operation, task history, detected platform, build targets, managed tool versions, game identity, build metadata, analysis timings and grouped errors, compiler failure examples and bounded log excerpts. Select the observed result, add notes, then copy or save the text. Collection runs in the background, does not execute external tools, and does not send anything automatically. ROM contents, BIOS files, source files and API tokens are not intentionally included. Common credentials and local paths are redacted where possible; review all text before sharing.

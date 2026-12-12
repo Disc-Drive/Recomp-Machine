@@ -23,6 +23,8 @@ import managed_process
 import reconstruction
 import native_backends
 import workflow
+import diagnostics
+from output_dialog import OutputDialog
 import android_build
 import webbrowser
 from live_log import LogPump
@@ -88,6 +90,9 @@ class App(tk.Tk):
         self.current_task = tk.StringVar(value="Ready")
         self.task_started = None
         self.task_label = "Ready"
+        self.diagnostic_events = []
+        self.output_dialog = None
+        self.diagnostic_task = False
         self.native_cancel = None
         self.native_reader = None
         self.analysis_stage = "Ready"
@@ -228,6 +233,7 @@ class App(tk.Tk):
         self.btn(row,"Install Android",lambda:self.play_output("Android"))
         self.btn(row,"Open output",self.open_artifacts)
         ttk.Button(row,text="View build log",command=self.view_build_log).pack(side="left",padx=6)
+        ttk.Button(result,text="Output report",command=self.show_output_report).pack(anchor="w",pady=(2,0))
         ttk.Label(result,textvariable=self.native_status,style="Heading.TLabel",wraplength=780).pack(anchor="w",pady=(8,2))
         ttk.Label(result,textvariable=self.artifact_status,wraplength=780).pack(anchor="w")
         self.workflow_bar=ttk.Progressbar(result,mode="indeterminate")
@@ -382,7 +388,71 @@ class App(tk.Tk):
         ttk.Label(footer,textvariable=self.current_task).pack(side="left",padx=(0,10))
         ttk.Label(footer,textvariable=self.status,style="Muted.TLabel").pack(side="left",fill="x",expand=True)
         self.global_stop=ttk.Button(footer,text="Stop",command=self.stop_active,state="disabled"); self.global_stop.pack(side="right")
+        ttk.Button(footer,text="Output report",command=self.show_output_report).pack(side="right",padx=8)
         self.sync_nav()
+
+    def record_diagnostic(self,event,**details):
+        self.diagnostic_events.append({"event":event,"time":time.strftime("%Y-%m-%d %H:%M:%S"),**details})
+        del self.diagnostic_events[:-40]
+
+    def diagnostic_snapshot(self):
+        # Read Tk variables only on the interface thread. Never include the API token.
+        binary=self.binary.get()
+        project=str(self.project) if self.project else ""
+        if self.project:
+            try:
+                _,binary=core.open_project(self.project)
+            except (OSError,ValueError,KeyError):
+                pass
+        options=self.project_options()
+        logs=[str(self.last_log) if self.last_log else "",
+            str(self.analysis_reader.path) if self.analysis_reader else ""]
+        settings={k:self.vars[k].get() for k in ("model","max_tokens","timeout","ghidra","ghidra_heap",
+            "analysis_minutes","full_gba_analysis","android_sdk","android_java")}
+        snapshot={"version":core.VERSION,"project":project,"binary":binary,"options":options,
+            "detected_backend":workflow.profile(options,binary),"settings":settings,
+            "import_format":self.platform.get(),"processor":self.processor.get(),"base_address":self.base.get(),
+            "busy":self.busy,"task":self.task_label,"status":self.status.get(),
+            "elapsed_seconds":round(time.monotonic()-self.task_started,2) if self.busy and self.task_started else None,
+            "analysis_status":self.analysis_status.get(),"reconstruction_status":self.batch_status.get(),
+            "build_status":self.native_status.get(),"output_status":self.artifact_status.get(),
+            "logs":logs,"events":list(self.diagnostic_events),"activity":self.log.get("end-13000c","end-1c")}
+        return snapshot,(self.token.get(),)
+
+    @staticmethod
+    def collect_diagnostic_tools(settings):
+        # Inventory only. Do not execute third-party commands during report collection.
+        result={}
+        for key,path in dependencies.status().items():
+            version=None
+            if path and dependencies.location(key):
+                version=diagnostics.read_json(dependencies.marker(key)).get("version")
+            result[key]={"installed":bool(path),"path":str(path) if path else None,"managed_version":version}
+        for command in ("clang","cmake","ninja","git","gh","adb","java"):
+            result["PATH "+command]=dependencies.tool(command)
+        java=dependencies.find_java(25)
+        if java:
+            result["Ghidra JDK major"]=dependencies.java_major(java)
+        ghidra=settings.get("ghidra") or dependencies.ghidra_root()
+        if ghidra:
+            props=Path(ghidra)/"Ghidra"/"application.properties"
+            try:
+                with props.open(encoding="utf-8",errors="replace") as stream:
+                    result["Ghidra version properties"]=[line.strip() for line in stream if line.startswith(("application.version=","application.java.min="))]
+            except OSError:
+                pass
+        if settings.get("android_java"):
+            result["Selected Android JDK major"]=dependencies.java_major(settings["android_java"])
+        return result
+
+    def apply_report_appearance(self,window):
+        appearance.apply(window,self.style,self.vars["appearance"].get())
+
+    def show_output_report(self):
+        if self.output_dialog:
+            self.output_dialog.show()
+        else:
+            self.output_dialog=OutputDialog(self)
 
     def sync_nav(self,event=None):
         selected=self.tabs.select()
@@ -457,8 +527,9 @@ class App(tk.Tk):
                     self.prepare_android(sdk,java,lambda:self.run_workflow_task(project,binary,options,sdk,java))
                 else:
                     self.run_workflow_task(project,binary,options,sdk,java)
+            self.record_diagnostic("Build plan",backend=backend,steps=steps,target=options["target"])
             self.with_dependencies(keys,begin)
-        self.guard(go)
+        self.guard(go, report=True)
 
     def run_workflow_task(self,project,binary,options,sdk,java):
         import uuid
@@ -482,8 +553,9 @@ class App(tk.Tk):
             self.build_report=report
             self.native_status.set("Cancelled" if cancel.is_set() else "Build finished" if rc==0 else "Build failed")
             self.update_artifacts()
+            self.record_diagnostic("Build result",exit_code=rc,status=self.native_status.get(),report=report)
             self.note(self.native_status.get()+"\nLog: "+str(log))
-        self.task("Building game",lambda:workflow.run(project,binary,options,sdk,java,cancel,log,self.workflow_events.put),done)
+        self.task("Building game",lambda:workflow.run(project,binary,options,sdk,java,cancel,log,self.workflow_events.put),done,diagnose=True)
 
     def update_artifacts(self):
         report=self.build_report or {}
@@ -540,7 +612,7 @@ class App(tk.Tk):
                     self.runtime_exe.set(path)
                     self.save_project_setup()
                     self.launch_runtime()
-        self.guard(go)
+        self.guard(go, report=True)
 
     def prepare_android(self,sdk_choice,java_choice,action):
         sdk=android_build.sdk_root(sdk_choice)
@@ -662,12 +734,15 @@ class App(tk.Tk):
         settings["appearance"] = self.vars["appearance"].get()
         self.guard(lambda: core.save_settings(settings))
 
-    def guard(self, func):
+    def guard(self, func, report=False):
         try:
             return func()
         except Exception as e:
+            self.record_diagnostic("Operation blocked",error=str(e),traceback=traceback.format_exc())
             self.note("Error: " + str(e))
             messagebox.showerror("Recomp Machine", str(e))
+            if report and self.project:
+                self.show_output_report()
 
     def note(self, msg):
         self.log.configure(state="normal")
@@ -676,11 +751,13 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
         self.status.set(str(msg).splitlines()[0][:220] if str(msg) else "Ready")
 
-    def task(self, label, work, done):
+    def task(self, label, work, done, diagnose=False):
         if self.busy: return
         self.busy = True
         self.task_started = time.monotonic()
         self.task_label = label
+        self.diagnostic_task = diagnose
+        self.record_diagnostic("Task started",task=label)
         self.current_task.set(label)
         self.workflow_bar.start(12)
         if self.analysis_cancel is not None or self.batch_cancel is not None or self.native_cancel is not None:
@@ -691,7 +768,7 @@ class App(tk.Tk):
             try:
                 self.events.put((done, work(), None))
             except Exception as e:
-                self.events.put((done, None, str(e)))
+                self.events.put((done, None, (str(e), traceback.format_exc())))
         threading.Thread(target=worker, daemon=True).start()
 
     def poll_analysis_log(self):
@@ -792,6 +869,10 @@ class App(tk.Tk):
                 done, result, error = self.events.get_nowait()
             except queue.Empty:
                 return
+            diagnose = self.diagnostic_task
+            self.record_diagnostic("Task returned" if not error else "Task failed",task=self.task_label,
+                elapsed_seconds=round(time.monotonic()-self.task_started,2),error=error)
+            self.diagnostic_task = False
             self.busy = False
             self.workflow_bar.stop()
             self.current_task.set("Ready")
@@ -799,6 +880,7 @@ class App(tk.Tk):
             for button in self.buttons:
                 button.configure(state="normal")
             if error:
+                error = error[0]
                 if self.native_cancel is not None:
                     self.native_cancel = None
                     if self.native_reader:
@@ -816,10 +898,11 @@ class App(tk.Tk):
                     self.cancel_analysis_button.configure(state="disabled")
                     self.analysis_status.set("Analysis failed")
                 self.note("Error: " + error)
-                self.refresh_dependencies()
                 messagebox.showerror("Task failed", error)
             else:
                 self.guard(lambda: done(result))
+            if diagnose and not self.busy and (diagnose != "failure" or error):
+                self.show_output_report()
         finally:
             self.after(100, self.poll)
 
@@ -827,6 +910,9 @@ class App(tk.Tk):
         if self.project:
             self.save_project_setup()
         self.project = p
+        self.diagnostic_events = []
+        if self.output_dialog:
+            self.output_dialog.close()
         self.folder.set(str(p)); self.binary.set(b)
         self.project_title.set(p.name)
         self.last_log = None
@@ -932,6 +1018,7 @@ class App(tk.Tk):
             return action()
         names = ", ".join(dependencies.SPECS[k][0] for k in keys)
         if not messagebox.askyesno("Missing tools", "Download " + names + "?"):
+            self.record_diagnostic("Tool setup declined",tools=names)
             return
         self.download_dependencies(keys, action)
 
@@ -944,7 +1031,8 @@ class App(tk.Tk):
             self.note("Tools installed")
             if action:
                 action()
-        self.task("Downloading tools", lambda: dependencies.install_all(self.progress_events.put, keys=keys), done)
+        self.record_diagnostic("Requested tools",tools=list(keys))
+        self.task("Downloading tools", lambda: dependencies.install_all(self.progress_events.put, keys=keys), done, diagnose="failure")
 
     def install_dependencies(self):
         if self.busy:
@@ -979,7 +1067,7 @@ class App(tk.Tk):
                 raise ValueError("Original binary is missing.")
             path = self.vars["ghidra"].get()
             self.with_dependencies(core.missing_ghidra_tools(path), lambda: self.start_analysis(p, binary, path))
-        self.guard(go)
+        self.guard(go, report=True)
 
     def start_analysis(self, p, binary, path, next_step=None):
         def go():
@@ -1015,6 +1103,7 @@ class App(tk.Tk):
                 state, exported, failed = analysis_result(export, log, rc)
                 elapsed = int(time.monotonic() - self.analysis_started)
                 self.analysis_status.set("%s | %02d:%02d | Exported: %d | Failed: %d" % (state, elapsed//60, elapsed%60, exported, failed))
+                self.record_diagnostic("Analysis result",status=state,exported=exported,failed=failed,exit_code=rc,elapsed_seconds=elapsed)
                 self.note(self.analysis_status.get())
                 if log.is_file():
                     self.note("Log: " + str(log))
@@ -1026,8 +1115,8 @@ class App(tk.Tk):
                     messagebox.showerror("Analysis failed", error)
             # Give the export stage its own time after the auto-analysis limit.
             self.task("Analyzing game", lambda: core.run_ghidra(args, p, log, timeout=minutes*60+3600,
-                                                               cancel=cancel, heap=heap), done)
-        self.guard(go)
+                                                               cancel=cancel, heap=heap), done, diagnose=True)
+        self.guard(go, report=True)
 
     def run_pipeline(self):
         def go():
@@ -1050,7 +1139,7 @@ class App(tk.Tk):
                     self.start_analysis(project, binary, path,
                         lambda result: self.start_reconstruction(project, result, client, model, limit))
             self.with_dependencies(keys, start)
-        self.guard(go)
+        self.guard(go, report=True)
 
     def start_reconstruction(self, project, export, client, model, limit):
         cancel = threading.Event()
@@ -1069,10 +1158,11 @@ class App(tk.Tk):
             summary = "%s | Compiled: %d | Review: %d | Failed: %d | Total: %d" % (
                 label, result["compiled"], result["review"], result["failed"], result["total"])
             self.batch_status.set(summary)
+            self.record_diagnostic("Reconstruction result",**result)
             self.note(summary + "\nOutput: " + result["folder"])
         self.task("Reconstructing " + export.parent.name,
             lambda: reconstruction.reconstruct(project, export, client, model, limit, cancel,
-                                               self.batch_events.put, compile_one), done)
+                                               self.batch_events.put, compile_one), done, diagnose=True)
 
     def open_reconstruction(self):
         def go():
@@ -1163,8 +1253,9 @@ class App(tk.Tk):
             self.native_reader.finish()
             label = "Cancelled" if cancel.is_set() else "Finished" if rc == 0 else "Failed"
             self.native_status.set(label)
+            self.record_diagnostic("Native result",status=label,exit_code=rc,output=folder)
             self.note(label + " | Exit code: " + str(rc) + "\nOutput: " + folder)
-        self.task(label, lambda: work(cancel, log), done)
+        self.task(label, lambda: work(cancel, log), done, diagnose=True)
 
     def run_native(self, action):
         def go():
@@ -1190,7 +1281,7 @@ class App(tk.Tk):
             self.with_dependencies(keys, lambda: self.native_task("Running " + profile,
                 lambda cancel, log: native_backends.run(profile, action, project, binary, chosen,
                                                         config, header, cancel, log)))
-        self.guard(go)
+        self.guard(go, report=True)
 
     def build_runtime(self):
         def go():
@@ -1210,7 +1301,7 @@ class App(tk.Tk):
                 return rc,str(build)
             self.with_dependencies(dependencies.missing_commands(["cmake","ninja","clang"]),
                 lambda: self.native_task("Building runtime",work))
-        self.guard(go)
+        self.guard(go, report=True)
 
     def launch_runtime(self):
         def go():
@@ -1218,7 +1309,7 @@ class App(tk.Tk):
             self.native_task("Running game",lambda cancel,log: (
                 core.run_command([str(executable)],executable.parent,log,timeout=86400,cancel=cancel),
                 str(executable.parent)))
-        self.guard(go)
+        self.guard(go, report=True)
 
     def build(self):
         def go():
@@ -1228,7 +1319,7 @@ class App(tk.Tk):
                 raise ValueError("Build arguments must be a JSON array of strings.")
             self.with_dependencies(dependencies.missing_commands(dependencies.build_commands(args)),
                                    lambda: self.start_build(p, args))
-        self.guard(go)
+        self.guard(go, report=True)
 
     def start_build(self, p, args):
         def go():
@@ -1242,8 +1333,9 @@ class App(tk.Tk):
                 self.native_reader = None
             def done(rc):
                 self.replace(self.build_output, core.tail(log, 50000))
+                self.record_diagnostic("Command result",exit_code=rc)
                 self.note("Build exit code: %d. Log: %s" % (rc, log))
-            self.task("Building", lambda: core.run_command(args, p, log), done)
+            self.task("Building", lambda: core.run_command(args, p, log), done, diagnose=True)
         self.guard(go)
 
     def repair(self):
