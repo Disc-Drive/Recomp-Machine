@@ -11,12 +11,12 @@ import core
 import dependencies
 from analysis_run import CANCELLED
 
-def gradle_root(folder):
+def gradle_root(folder, allow_no_wrapper=False):
     if not str(folder).strip():
         raise ValueError("Select an Android runtime project")
     root = Path(folder).expanduser().resolve()
     for p in (root, root/"android"):
-        if (p/"gradlew.bat").is_file() and any((p/name).is_file() for name in
+        if (allow_no_wrapper or (p/"gradlew.bat").is_file()) and any((p/name).is_file() for name in
             ("settings.gradle","settings.gradle.kts")):
             return p
     raise ValueError("Select a runtime with an Android Gradle wrapper")
@@ -113,15 +113,16 @@ def apks(root):
     return {p.resolve():(p.stat().st_mtime_ns,p.stat().st_size)
             for p in Path(root).glob("**/build/outputs/apk/**/*.apk") if p.is_file()}
 
-def build(project, folder, sdk_choice, java_choice, cancel, log, notify):
-    root = gradle_root(folder)
+def build(project, folder, sdk_choice, java_choice, cancel, log, notify,
+          gradle_args=(), required_library=None, gradle_executable=None):
+    root = gradle_root(folder, allow_no_wrapper=bool(gradle_executable))
     sdk, java = sdk_root(sdk_choice), java_root(java_choice)
     env = environment(sdk,java)
     before = apks(root)
     notify("Building Android APK")
     # Run the project's trusted wrapper from its own working directory.
     # Arguments are fixed and never derived from AI output.
-    command = ["cmd.exe","/d","/v:off","/c","gradlew.bat","assembleDebug","--no-daemon"]
+    command = ([gradle_executable] if gradle_executable else ["cmd.exe","/d","/v:off","/c","gradlew.bat"])+["assembleDebug","--no-daemon",*gradle_args]
     rc = core.run_command(command,root,log,timeout=14400,cancel=cancel,env_override=env,append=True)
     if rc:
         return rc, []
@@ -138,6 +139,10 @@ def build(project, folder, sdk_choice, java_choice, cancel, log, notify):
             return CANCELLED, []
         try:
             check_apk(apk)
+            if required_library:
+                with zipfile.ZipFile(apk) as archive:
+                    if "lib/arm64-v8a/"+required_library not in archive.namelist():
+                        raise ValueError("APK is missing its native game library")
         except (ValueError,zipfile.BadZipFile):
             continue
         notify("Verifying APK signature")

@@ -7,6 +7,7 @@ import core
 import dependencies
 import native_backends as native
 import android_build
+import ps2_android
 from analysis_run import CANCELLED
 
 TARGETS = ("Windows","Android","Windows and Android")
@@ -20,6 +21,8 @@ REFERENCES = {
         ("Zelda64Recomp","https://github.com/Mr-Wiseguy/Zelda64Recomp")],
     native.PROFILES[3]: [("PSXRecomp","https://github.com/RetroPortingToolKit/psxrecomp")],
     native.PROFILES[4]: [("XenonRecomp","https://github.com/hedge-dev/XenonRecomp")],
+    ps2_android.PROFILE: [("PS2Recomp","https://github.com/ran-j/PS2Recomp"),
+        ("God of War Recomp","https://github.com/CodeAbhi826/God-Of-War-Recomp")],
 }
 # Only exact known cartridge revisions qualify as matches.
 KNOWN = {"f3ae088181bf583e55daf962a92bb46f4f1d07b7":
@@ -82,9 +85,13 @@ def plan(options,binary):
         else:
             raise ValueError("Select an existing Windows runtime project")
     if "Android" in selected:
-        if not android:
-            raise ValueError("Select a runtime with an Android Gradle project")
-        android_build.gradle_root(android)
+        if not android and backend==ps2_android.PROFILE:
+            actions.append("PS2 native Android build")
+            if selected==("Android",):generate=False
+        else:
+            if not android:
+                raise ValueError("Select a runtime with an Android Gradle project")
+            android_build.gradle_root(android)
         actions.append("Android ARM64 APK")
     if generate:
         if backend=="Custom":
@@ -107,6 +114,8 @@ def required(options,binary):
             keys.extend(dependencies.missing_commands(["clang"]))
     if "Windows runtime build" in actions:
         keys.extend(dependencies.missing_commands(["cmake","ninja","clang","clang++"]))
+    if "PS2 native Android build" in actions:
+        keys.extend(ps2_android.required())
     return tuple(dict.fromkeys(keys))
 
 def run(project,binary,options,sdk,java,cancel,log,notify):
@@ -178,7 +187,11 @@ def run(project,binary,options,sdk,java,cancel,log,notify):
         else:
             root=options["android_runtime"] or options["runtime"]
             def make_apk():
-                rc,paths=android_build.build(project,root,sdk,java,cancel,log,notify)
+                if not root and backend==ps2_android.PROFILE:
+                    rc,paths,info=ps2_android.build(project,binary,options,sdk,java,cancel,log,notify)
+                    report["ps2_android"]=info
+                else:
+                    rc,paths=android_build.build(project,root,sdk,java,cancel,log,notify)
                 report["artifacts"].extend(paths)
                 return rc
             rc=step("Packaging Android runtime",make_apk)

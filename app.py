@@ -26,6 +26,7 @@ import workflow
 import diagnostics
 from output_dialog import OutputDialog
 import android_build
+import ps2_android
 import webbrowser
 from live_log import LogPump
 from analysis_run import analysis_options, analysis_result
@@ -478,7 +479,7 @@ class App(tk.Tk):
         if options["target"]=="Windows" and backend==native_backends.PROFILES[1] and not options["runtime"]:
             hint="Translate and compare game behavior with the upstream runtime"
         elif "Android" in options["target"] and not (options["android_runtime"] or options["runtime"]):
-            hint="Select an Android runtime project"
+            hint="Automatic PS2 Android build from ISO or ELF" if backend==ps2_android.PROFILE else "Select an Android runtime project"
         elif options["target"]!="Android" and not options["runtime"]:
             hint="Select a Windows runtime project"
         else:
@@ -595,7 +596,11 @@ class App(tk.Tk):
                     apk=filedialog.askopenfilename(initialdir=str(project/"artifacts"/"android"),filetypes=[("Android APK","*.apk")])
                     if not apk:return
                 sdk=self.vars["android_sdk"].get()
-                self.native_task("Installing APK",lambda cancel,log:(android_build.install(apk,sdk,cancel,log),str(Path(apk).parent)))
+                ps2_info=(self.build_report or {}).get("ps2_android")
+                if ps2_info and apk in (self.build_report or {}).get("artifacts",[]):
+                    self.native_task("Installing PS2 game",lambda cancel,log:(ps2_android.install(apk,binary,ps2_info,sdk,cancel,log,self.workflow_events.put),str(Path(apk).parent)))
+                else:
+                    self.native_task("Installing APK",lambda cancel,log:(android_build.install(apk,sdk,cancel,log),str(Path(apk).parent)))
             elif self.runtime_exe.get():
                 self.launch_runtime()
             elif len([p for p in (self.build_report or {}).get("artifacts",[]) if p.lower().endswith(".exe") and Path(p).is_file()])==1:
@@ -1266,6 +1271,8 @@ class App(tk.Tk):
                 profile = native_backends.detect(binary)
             if profile == "Custom":
                 raise ValueError("Choose a backend or use a custom build command.")
+            if profile == ps2_android.PROFILE:
+                raise ValueError("Select Android on the Project page and choose Start build for PS2.")
             if action != "generate" and profile != native_backends.PROFILES[1]:
                 raise ValueError("Use Build runtime and Launch game for this backend.")
             chosen = self.native_tool.get().strip()

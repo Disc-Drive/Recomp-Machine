@@ -5,7 +5,7 @@ import core
 import dependencies
 
 PROFILES = ("Automatic", "GBA - gba-recomp", "Nintendo 64 - N64Recomp",
-            "PlayStation - PSXRecomp", "Xbox 360 - XenonRecomp", "Custom")
+            "PlayStation - PSXRecomp", "Xbox 360 - XenonRecomp", "Custom", "PlayStation 2 - PS2Recomp")
 TOOLS = dict(zip(PROFILES[1:5], ("recomp.exe", "N64Recomp.exe",
                                  "psxrecomp-game.exe", "XenonRecomp.exe")))
 KEYS = {PROFILES[1]:"gba_recomp", PROFILES[3]:"psx_recomp"}
@@ -14,7 +14,7 @@ def detect(binary):
     ext = Path(binary).suffix.lower()
     return {".gba":PROFILES[1], ".z64":PROFILES[2], ".n64":PROFILES[2],
             ".v64":PROFILES[2], ".cue":PROFILES[3], ".psx":PROFILES[3],
-            ".xex":PROFILES[4]}.get(ext, "Custom")
+            ".xex":PROFILES[4], ".iso":PROFILES[6]}.get(ext, "Custom")
 
 def existing_file(path, label):
     if not str(path).strip():

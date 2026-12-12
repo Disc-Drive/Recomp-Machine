@@ -29,9 +29,10 @@ SPECS = {
     "psx_recomp": ("PSXRecomp", "psxrecomp-game.exe"),
     "android_sdk": ("Android SDK command line tools", "cmdline-tools/latest/bin/sdkmanager.bat"),
     "android_java": ("Eclipse Temurin JDK 17", "bin/java.exe"),
+    "gradle89": ("Gradle 8.9", "bin/gradle.bat"),
 }
 RUNTIME = ("java", "ghidra", "llvm", "cmake", "ninja", "gh", "git")
-HOSTS = {"github.com", "api.github.com", "api.adoptium.net", "dl.google.com",
+HOSTS = {"github.com", "api.github.com", "api.adoptium.net", "dl.google.com", "downloads.gradle.org", "services.gradle.org",
          "release-assets.githubusercontent.com", "objects.githubusercontent.com",
          "github-releases.githubusercontent.com"}
 MAX_ARCHIVE = 3 * 1024**3
@@ -81,6 +82,10 @@ def resolve(key):
         entry = entries[0]
         pkg = entry["binary"]["package"]
         return {"url":check_url(pkg["link"]), "sha256":pkg["checksum"].lower(), "size":int(pkg["size"]), "version":entry["release_name"]}
+    if key == "gradle89":
+        return {"url":"https://downloads.gradle.org/distributions/gradle-8.9-bin.zip",
+                "sha256":"d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab",
+                "size":None,"max_size":256*1024**2,"version":"8.9"}
     if key == "android_sdk":
         return {"url":"https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip",
                 "sha256":"90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a",
@@ -117,6 +122,8 @@ def location(key):
         if key in ("gba_recomp", "psx_recomp") and data.get("version") != {"gba_recomp":"v0.4","psx_recomp":"v0.3.7-alpha"}[key]:
             return None
         if key == "java" and java_major(root) < 25:
+            return None
+        if key == "gradle89" and data.get("version") != "8.9":
             return None
         if key == "android_java" and java_major(root) != 17:
             return None
