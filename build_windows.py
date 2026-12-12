@@ -36,6 +36,11 @@ def git_commit():
 def main():
     if os.name != "nt" or sys.version_info < (3, 11):
         raise SystemExit("Build on Windows with Python 3.11 or later.")
+    import dependencies
+    if "--skip-tool-setup" not in sys.argv:
+        dependencies.install_all()
+        print(dependencies.verify_tools(), flush=True)
+    os.environ.update(dependencies.environment())
     commit = git_commit()
     version = version_at(ROOT)
     DIST.mkdir(exist_ok=True)

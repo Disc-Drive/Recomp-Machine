@@ -5,6 +5,7 @@ from tkinter.scrolledtext import ScrolledText
 import webbrowser
 import release_manager as rm
 import core
+import dependencies
 
 class ReleasePanel:
     def __init__(self, app, parent):
@@ -25,7 +26,7 @@ class ReleasePanel:
         row = ttk.Frame(login); row.pack(fill="x")
         app.btn(row, "Sign in with GitHub", lambda: app.guard(rm.start_login))
         app.btn(row, "Check access", self.check_access)
-        app.btn(row, "Get GitHub CLI", lambda: webbrowser.open("https://cli.github.com/"))
+        app.btn(row, "Set up missing tools", app.install_dependencies)
         up = ttk.LabelFrame(parent, text="Application updates", padding=8)
         up.pack(fill="x", pady=6)
         ttk.Label(up, textvariable=self.available).pack(anchor="w")
@@ -42,12 +43,18 @@ class ReleasePanel:
         app.btn(row, "Pull latest source", self.pull)
         app.btn(row, "Build EXE + run tests", self.build)
         app.btn(row, "Open local build folder", self.open_dist)
+        app.btn(row, "Install build Python", self.install_python)
         ttk.Label(admin, text="Release notes (version comes from source code; existing tags are never overwritten)").pack(anchor="w")
         self.notes = ScrolledText(admin, height=4, wrap="word")
         self.notes.pack(fill="both", expand=True, pady=3)
         row = ttk.Frame(admin); row.pack(fill="x")
         app.btn(row, "Publish update", self.publish)
         app.btn(row, "View releases", lambda: webbrowser.open("https://github.com/" + rm.REPO + "/releases"))
+
+    def install_python(self):
+        if not messagebox.askyesno("Install build Python", "Install Python for local release building using Windows Package Manager if it is missing?"):
+            return
+        self.app.task("Installing build Python if needed…", dependencies.install_admin_python, self.app.note)
 
     def check_access(self):
         def done(p):

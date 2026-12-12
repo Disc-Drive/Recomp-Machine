@@ -10,6 +10,7 @@ from tkinter.scrolledtext import ScrolledText
 import core
 import sys
 from release_panel import ReleasePanel
+import dependencies
 
 class App(tk.Tk):
     def __init__(self):
@@ -34,6 +35,8 @@ class App(tk.Tk):
         self.filename = tk.StringVar(value="reconstructed.c")
         self.command = tk.StringVar(value='["clang", "-c", "source/reconstructed.c", "-o", "reconstructed.obj"]')
         self.events = queue.Queue()
+        self.progress_events = queue.Queue()
+        self.dependency_status = tk.StringVar(value="Checking required tools…")
         self.busy = False
         self.buttons = []
         self.project = None
@@ -42,6 +45,9 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
         self.after(100, self.poll)
+        self.refresh_dependencies()
+        if "--self-test" not in sys.argv and os.name == "nt":
+            self.after(350, self.first_run_dependencies)
 
     def close(self):
         if self.busy:
@@ -111,6 +117,14 @@ class App(tk.Tk):
         row = ttk.Frame(settings); row.pack(fill="x")
         self.btn(row, "Check Ghidra", self.check_ghidra)
         self.btn(row, "Save settings", self.save_settings)
+        deps_box = ttk.LabelFrame(settings, text="Managed dependencies", padding=8)
+        deps_box.pack(fill="x", pady=8)
+        ttk.Label(deps_box, textvariable=self.dependency_status, wraplength=790).pack(anchor="w")
+        row = ttk.Frame(deps_box); row.pack(fill="x")
+        self.btn(row, "Download missing tools", self.install_dependencies)
+        self.btn(row, "Verify tools", self.verify_dependencies)
+        self.btn(row, "Open tools folder", self.open_tools)
+        ttk.Label(deps_box, text="Ghidra, Java, Clang/MinGW, CMake, Ninja, GitHub CLI and MinGit are managed locally. No administrator elevation needed.", wraplength=790).pack(anchor="w")
         ttk.Label(settings, text="Bionic: Settings → Local Model API → enable the local server. Copy its displayed URL. API token is never saved.", wraplength=800).pack(anchor="w", pady=15)
         row = ttk.Frame(analysis); row.pack(fill="x")
         ttk.Label(row, text="Import format").pack(side="left", padx=(0, 8))
@@ -141,7 +155,7 @@ class App(tk.Tk):
         row = ttk.Frame(build); row.pack(fill="x")
         self.btn(row, "Compile C object", lambda: self.command.set('["clang", "-c", "source/reconstructed.c", "-o", "reconstructed.obj"]'))
         self.btn(row, "Build C executable", lambda: self.command.set('["clang", "source/reconstructed.c", "-o", "game.exe"]'))
-        self.btn(row, "CMake configure", lambda: self.command.set('["cmake", "-S", "source", "-B", "build"]'))
+        self.btn(row, "CMake configure", lambda: self.command.set('["cmake", "-S", "source", "-B", "build", "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]'))
         self.btn(row, "CMake build", lambda: self.command.set('["cmake", "--build", "build", "--config", "Release"]'))
         row = ttk.Frame(build); row.pack(fill="x")
         self.btn(row, "Run command", self.build)
@@ -179,12 +193,22 @@ class App(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
+        last = None
+        try:
+            while True:
+                last = self.progress_events.get_nowait()
+        except queue.Empty:
+            pass
+        if last:
+            self.status.set(last)
+            self.dependency_status.set(last)
         try:
             done, result, error = self.events.get_nowait()
             self.busy = False
             for b in self.buttons: b.configure(state="normal")
             if error:
                 self.note("Error: " + error)
+                self.refresh_dependencies()
                 messagebox.showerror("Task failed", error)
             else:
                 self.guard(lambda: done(result))
@@ -245,6 +269,43 @@ class App(tk.Tk):
             self.client()
             core.save_settings({k: v.get() for k,v in self.vars.items()})
             self.note("Settings saved locally (token excluded).")
+        self.guard(go)
+
+    def refresh_dependencies(self):
+        state = dependencies.status()
+        missing = [dependencies.SPECS[k][0] for k,v in state.items() if not v]
+        self.dependency_status.set("Missing: " + ", ".join(missing) if missing else "All managed tools installed. Verify tools to check execution.")
+        managed = dependencies.ghidra_root()
+        existing = self.vars["ghidra"].get().strip()
+        if managed and (not existing or not Path(existing).exists()):
+            self.vars["ghidra"].set(managed)
+
+    def first_run_dependencies(self):
+        if self.busy or all(dependencies.status().values()):
+            return
+        self.tabs.select(1)
+        self.install_dependencies()
+
+    def install_dependencies(self):
+        if all(dependencies.status().values()):
+            self.refresh_dependencies()
+            self.note("All managed tools already installed.")
+            return
+        if not messagebox.askyesno("Set up Recomp Machine", "Download and configure the free tools required for decompilation, native builds and updates? This is a large one-time download (allow several GB of disk space). Existing managed tools are reused."):
+            return
+        def done(result):
+            self.refresh_dependencies()
+            core.save_settings({k:v.get() for k,v in self.vars.items()})
+            self.note("Dependencies installed and saved. Use Verify tools for a native compiler smoke test.")
+        self.task("Downloading missing dependencies…", lambda: dependencies.install_all(self.progress_events.put), done)
+
+    def verify_dependencies(self):
+        self.task("Testing managed tools…", dependencies.verify_tools, self.note)
+
+    def open_tools(self):
+        def go():
+            dependencies.BASE.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(dependencies.BASE))
         self.guard(go)
 
     def check_ghidra(self):

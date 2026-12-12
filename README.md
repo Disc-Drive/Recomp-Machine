@@ -1,19 +1,26 @@
-# Recomp Machine — v0.2.0
+# Recomp Machine — v0.3.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
+## Automatic dependency setup (Windows 11 x64)
+
+The first local EXE build now downloads and configures required tools automatically before packaging. If you already have an EXE or start the app from source, first launch offers to install any missing managed tools. You can also use **Local AI & tools → Download missing tools** and **Verify tools**. Downloads go directly to official upstream servers, with SHA-256 verification before extraction. They are cached under %LOCALAPPDATA%/RecompMachine/tools, not embedded in the EXE or stored in this GitHub repository. No administrator elevation is needed. This requires internet access and several GB of disk space initially; installed tools are reused on subsequent app updates. A failed download can be retried without redownloading completed components.
+
+Managed tools: Ghidra 12.1.4 with Temurin JDK 21, LLVM-MinGW (Clang, linker, Windows headers/libraries), CMake, Ninja, GitHub CLI and MinGit. The Ghidra/JDK pairing is fixed; other tools resolve a stable upstream release at install time. The installer refuses packages lacking an upstream digest. Ghidra is configured automatically, and tool paths are applied only to Recomp Machine and its subprocesses. A manually selected Ghidra folder is still supported. CMake uses Ninja and Clang by default.
+
+The local model server remains your existing Bionic installation; the application does not download models or configure cloud AI. Python is embedded in the packaged EXE. For admin-side EXE building only, use **Updates / Admin → Install build Python** (Windows Package Manager) if Python is missing. The initial EXE build launcher offers to install Python 3.13 via Windows Package Manager if a suitable Python is missing; if winget is unavailable, Python must be installed manually. GitHub login is still required for the private repository. A developer may bypass tool setup using `py -3 build_windows.py --skip-tool-setup`, but normal builds include it.
+
 ## First executable (Windows 11)
 
-1. Install Python 3.11+ from https://www.python.org/downloads/windows/ with the Python launcher and Tcl/Tk.
-2. Download the main branch (Code > Download ZIP), then extract it. Or clone the repository.
-3. Double-click **Build Windows EXE.cmd**. It installs pinned free PyInstaller into a local virtual environment, runs unit tests, packages the app and smoke-tests its GUI. No GitHub Actions is used. Build output opens in Explorer at dist.
-4. Copy dist/RecompMachine.exe to a writable folder such as Documents/Recomp Machine. Double-click it. No Python install is required to run that executable. Windows SmartScreen may warn because the prototype is not Authenticode-signed. Do not bypass warnings for binaries you do not trust.
+1. Download the main branch (Code > Download ZIP), then extract it. Or clone the repository.
+2. Double-click **Build Windows EXE.cmd**. If Python is missing, accept the Windows Package Manager setup prompt (requires winget). It installs pinned free PyInstaller into a local virtual environment, runs unit tests, packages the app and smoke-tests its GUI. No GitHub Actions is used. Build output opens in Explorer at dist.
+3. Copy dist/RecompMachine.exe to a writable folder such as Documents/Recomp Machine. Double-click it. No Python install is required to run that executable. Windows SmartScreen may warn because the prototype is not Authenticode-signed. Do not bypass warnings for binaries you do not trust.
 
 The first release must be published from a clean synchronized Git checkout, not a ZIP, because the release manifest records its source commit.
 
 ## Updates / Admin
 
-Install Git for Windows (https://git-scm.com/download/win) and GitHub CLI (https://cli.github.com/) for release management. GitHub CLI is also required for private-repository update downloads. Restart the app after installing these tools so PATH is current.
+Git and GitHub CLI are automatically installed by dependency setup, and GitHub CLI is required for private-repository downloads. Python is only needed for building releases.
 
 - Open **Updates / Admin**, click **Sign in with GitHub**, complete authentication in the separate console/browser, then click **Check access**. Existing gh authentication works too. No token is stored by Recomp Machine.
 - With GitHub ADMIN or MAINTAIN permission, click **Pull latest source**. This uses a dedicated clean checkout in %LOCALAPPDATA%/RecompMachine/release-source and sets up gh as the Git credential helper (with confirmation). It will not discard local changes.
@@ -30,10 +37,10 @@ Checksums detect corruption or mismatches; they are not independent publisher si
 2. In GitHub, download the repository via Code > Download ZIP (or clone using Git). Extract it to a normal local folder.
 3. Double-click **Start Recomp Machine.cmd**. No pip dependencies, cloud credentials, GitHub Actions or remote builds are required.
 4. In Bionic, open Settings > Local Model API (may be under Local Models). Enable the server and select a local model. Copy the server URL shown. In Recomp Machine, open Local AI & tools, enter the URL (typically http://127.0.0.1:1234/v1 or :1235/v1), enter the token if required, List models, choose the model, and Test inference. Other local OpenAI-compatible servers are supported, including Ollama.
-5. Install the free Ghidra release from https://github.com/NationalSecurityAgency/ghidra/releases and the JDK required by that release. Extract Ghidra, select its folder under Local AI & tools and Check Ghidra. That check finds the launcher; the real analysis tests Java/Ghidra.
+5. Accept automatic dependency setup on first launch or click Download missing tools in Local AI & tools. Ghidra and Java are automatically installed and configured.
 6. Create a project in a new or empty folder, select your legally obtained game binary, then use Decompile & reconstruct > Run Ghidra analysis. GBA raw ARM is an experimental preset; use Auto for recognized executable formats, or Custom raw with the correct Ghidra language ID and load address.
 7. Select a function from the exported list, ask local AI to reconstruct it, edit the result, and save it as a new C/C++ file. Existing files are not overwritten. Choose a new filename for subsequent revisions.
-8. Install a free native compiler such as LLVM/Clang (https://github.com/llvm/llvm-project/releases), or CMake (https://cmake.org/download/) plus a compatible compiler, and ensure the tools are on PATH. Use the Build tab to compile a source file or invoke a configured external recompiler. Build output is stored locally. Send build diagnostics to the local AI for a revised proposal, then review and save a revision.
+8. Use the managed LLVM-MinGW compiler, CMake and Ninja installed by dependency setup. Use the Build tab to compile a source file or invoke a configured external recompiler. Build output is stored locally. Send build diagnostics to the local AI for a revised proposal, then review and save a revision.
 
 ## Scope and limitations
 

@@ -12,6 +12,7 @@ import tempfile
 import uuid
 
 import core
+import dependencies
 
 REPO = "Disc-Drive/Recomp-Machine"
 BRANCH = "main"
@@ -30,7 +31,7 @@ def parse_version(value):
     return tuple(map(int, value.split(".")))
 
 def external_env():
-    env = os.environ.copy()
+    env = dependencies.environment()
     env["GH_HOST"] = "github.com"
     env["GH_PROMPT_DISABLED"] = "1"
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -43,7 +44,7 @@ def reset_dll_search():
         ctypes.windll.kernel32.SetDllDirectoryW(None)
 
 def tool(name):
-    p = shutil.which(name)
+    p = dependencies.tool(name)
     if not p:
         # Winget or Python installers may have updated PATH after app launch.
         raise RuntimeError("Install " + name + " and restart Recomp Machine so PATH is refreshed.")
@@ -116,7 +117,9 @@ def build_source():
         raise RuntimeError("Source is not current. Pull latest source first.")
     log = core.APP_DIR / "release-logs" / ("build-" + uuid.uuid4().hex[:10] + ".log")
     reset_dll_search()
-    rc = core.run_command([tool("py"), "-3", str(CHECKOUT / "build_windows.py")], CHECKOUT, log, timeout=1800)
+    launcher = dependencies.tool("py")
+    python_args = [launcher, "-3"] if launcher else [tool("python")]
+    rc = core.run_command([*python_args, str(CHECKOUT / "build_windows.py")], CHECKOUT, log, timeout=7200)
     if rc:
         raise RuntimeError("Local build failed. Log: " + str(log) + "\n" + core.tail(log))
     data = verify_bundle(CHECKOUT / "dist")

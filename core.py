@@ -10,8 +10,9 @@ import urllib.error
 import urllib.parse
 import uuid
 import sys
+import dependencies
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300}
@@ -116,7 +117,10 @@ def find_ghidra(path):
         for candidate in (p, p / "support" / name, p / name):
             if candidate.is_file() and candidate.name.lower() == name.lower():
                 return str(candidate.resolve())
-    found = shutil.which(name)
+    managed = dependencies.ghidra_root()
+    if managed:
+        return str(Path(managed) / "support" / name)
+    found = dependencies.tool(name)
     if found:
         return found
     raise ValueError("Select the Ghidra installation folder or its support/" + name)
@@ -147,7 +151,7 @@ def run_command(args, cwd, log, timeout=1800):
     if not args or any(not isinstance(a, str) or not a for a in args):
         raise ValueError("Command must be a nonempty JSON array of nonempty strings.")
     args = list(args)
-    program = shutil.which(args[0]) or args[0]
+    program = dependencies.tool(args[0]) or args[0]
     args[0] = program
     if os.name == "nt" and Path(program).suffix.lower() in (".bat", ".cmd"):
         # cmd.exe expands percent/metacharacters even in some quoted contexts.
@@ -163,7 +167,7 @@ def run_command(args, cwd, log, timeout=1800):
         f.write("Command: " + repr(args) + "\n\n")
         f.flush()
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        env = os.environ.copy()
+        env = dependencies.environment()
         if os.name == "nt" and getattr(sys, "frozen", False):
             import ctypes
             ctypes.windll.kernel32.SetDllDirectoryW(None)
