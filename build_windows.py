@@ -54,7 +54,7 @@ def main():
     subprocess.run([str(python), "-m", "pip", "install", "-r", str(ROOT / "requirements-build.txt")], check=True, cwd=ROOT)
     subprocess.run([str(python), "-m", "unittest", "discover", "-s", "tests", "-v"], check=True, cwd=ROOT)
     subprocess.run([str(python), "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
-        "--name", "RecompMachine", "--noupx", "--add-data", "ghidra_scripts:ghidra_scripts",
+        "--name", "RecompMachine", "--noupx", "--add-data", str(ROOT / "ghidra_scripts") + ":ghidra_scripts",
         "--distpath", str(DIST), "--workpath", str(ROOT / "build" / "pyinstaller"),
         "--specpath", str(ROOT / "build"), str(ROOT / "app.py")], check=True, cwd=ROOT)
     exe = DIST / ASSET
