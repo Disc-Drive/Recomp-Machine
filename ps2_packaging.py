@@ -2,6 +2,8 @@
 from pathlib import Path
 
 DESKTOP_SETTINGS = "CMakeSettings.json"
+RAYLIB_CMAKE = "cmake/LibraryConfigurations.cmake"
+OBJECT_PATH_LIMIT = 200
 # Exact revisions of the upstream runtime's Android dependencies.
 SOURCES = (
     ("raylib", "https://github.com/raysan5/raylib.git",
@@ -17,9 +19,26 @@ def remove_desktop_settings(root):
     # needed by CMake. Omit it from the managed checkout; Git retains it.
     path.unlink(missing_ok=True)
 
-def gradle_arguments(cache):
-    return tuple("-P" + prop + "=" + (Path(cache)/name).resolve().as_posix()
-                 for name, _, _, _, prop in SOURCES)
+def gradle_arguments(cache, staging):
+    sources = tuple("-P" + prop + "=" + (Path(cache)/name).resolve().as_posix()
+                    for name, _, _, _, prop in SOURCES)
+    return (*sources, "-Pps2xNativeDir=" + Path(staging).resolve().as_posix())
+
+def patch_raylib(source):
+    """Compile the original NDK glue from the local binary directory.
+
+    CMake otherwise encodes the full external SDK path in its object path.
+    configure_file preserves the original source bytes and tracks changes.
+    """
+    anchor = "    list(APPEND raylib_sources ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)"
+    replacement = (
+        '    configure_file("${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c"\n'
+        '                   "${CMAKE_CURRENT_BINARY_DIR}/android_native_app_glue.c" COPYONLY)\n'
+        '    list(APPEND raylib_sources "${CMAKE_CURRENT_BINARY_DIR}/android_native_app_glue.c")'
+    )
+    if source.count(anchor) != 1:
+        raise RuntimeError("Pinned raylib Android source layout changed")
+    return source.replace(anchor, replacement, 1)
 
 def patch_gradle(source):
     anchor = "                        '-DANDROID_CPP_FEATURES=rtti exceptions',"
@@ -29,4 +48,10 @@ def patch_gradle(source):
         '                        "-DFETCHCONTENT_SOURCE_DIR_RAYLIB=${project.property(\'ps2xRaylibDir\')}",',
         '                        "-DFETCHCONTENT_SOURCE_DIR_SSE2NEON=${project.property(\'ps2xNeonDir\')}",',
     ]
-    return source.replace(anchor, "\n".join(extra + [anchor]), 1)
+    extra.append("                        '-DCMAKE_OBJECT_PATH_MAX=" + str(OBJECT_PATH_LIMIT) + "',")
+    result = source.replace(anchor, "\n".join(extra + [anchor]), 1)
+    staging_anchor = "            path '../../CMakeLists.txt'"
+    if result.count(staging_anchor) != 1:
+        raise RuntimeError("Pinned Android build staging layout changed")
+    return result.replace(staging_anchor,
+        staging_anchor + "\n            buildStagingDirectory file(project.property('ps2xNativeDir'))", 1)

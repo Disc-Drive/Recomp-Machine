@@ -303,8 +303,16 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
             if rc:return rc,[],{}
         if git_text(folder,"rev-parse","HEAD")!=revision or not (folder/required_file).is_file():
             raise RuntimeError("Incomplete Android dependency: "+name)
-        if git_text(folder,"diff","--name-only","HEAD"):
+        changed=set(git_text(folder,"diff","--name-only","HEAD").splitlines())
+        allowed={ps2_packaging.RAYLIB_CMAKE} if name=="raylib" else set()
+        if changed-allowed:
             raise ValueError("Android dependency has local modifications: "+name)
+        if name=="raylib":
+            original=git_text(folder,"show","HEAD:"+ps2_packaging.RAYLIB_CMAKE)
+            patched=ps2_packaging.patch_raylib(original)+"\n"
+            target=folder/ps2_packaging.RAYLIB_CMAKE
+            if target.read_text(encoding="utf-8")!=patched:
+                target.write_text(patched,encoding="utf-8")
     sdk=android_build.sdk_root(sdk_choice)
     java=android_build.java_root(java_choice)
     env=android_build.environment(sdk,java)
@@ -319,7 +327,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
         if rc:return rc,[],{}
     device_root="/storage/emulated/0/Android/data/"+package+"/files"
     rc,paths=android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
-        gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources)),
+        gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources,cache/"b"/sha[:12])),
         required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
         env_override=ps2_host.dependency_environment(env))
     result={"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,

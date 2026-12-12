@@ -1,4 +1,4 @@
-# Recomp Machine v0.8.3
+# Recomp Machine v0.8.4
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -130,3 +130,5 @@ PS2 host tool configuration uses CMake 3.30 or later with CMP0168 NEW to populat
 PS2 host dependency setup skips toml11 documentation and test submodules, uses a shorter FetchContent directory and enables Git long paths for PS2 build processes without modifying global Git settings. A fresh host build directory avoids reusing incomplete v0.8.1 checkouts. Android builds also inherit the scoped Git setting. Existing project and ROM files remain untouched. Actual Windows/Android integration remains to be verified.
 
 PS2 Android packaging omits the upstream desktop-only CMakeSettings.json from the managed checkout to avoid the AGP CXX1425 configuration error. The runtime uses pinned, separately fetched raylib and sse2neon source directories to avoid nested CMake dependency download builds. The successful host build and generated C++ cache from v0.8.2 are reused. Reports separately count unhandled PS2 instructions and retain recent error samples. Unhandled instructions remain a gameplay compatibility issue; successful code generation does not validate their behavior.
+
+PS2 Android native staging now uses a short per-game cache directory and a 200-character CMake object path budget. The managed raylib build copies the original NDK native activity glue into its binary directory at CMake configuration time, preventing the SDK path from being reproduced in a deeply nested object filename. The existing generated PS2 sources and fetched dependencies are reused. Android native objects are rebuilt once in the new staging location. The fix does not modify NDK files or Windows registry settings.
