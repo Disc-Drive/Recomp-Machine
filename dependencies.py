@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import subprocess
+import managed_process
 import tempfile
 import time
 import urllib.parse
@@ -24,6 +25,8 @@ SPECS = {
     "ninja": ("Ninja", "ninja.exe"),
     "gh": ("GitHub CLI", "bin/gh.exe"),
     "git": ("MinGit", "cmd/git.exe"),
+    "gba_recomp": ("gba-recomp", "recomp.exe"),
+    "psx_recomp": ("PSXRecomp", "psxrecomp-game.exe"),
 }
 RUNTIME = ("java", "ghidra", "llvm", "cmake", "ninja", "gh", "git")
 HOSTS = {"github.com", "api.github.com", "api.adoptium.net",
@@ -54,10 +57,10 @@ def metadata(url):
         raise ValueError("Dependency metadata too large.")
     return json.loads(body)
 
-def asset_for(repo, pattern, tag=None):
+def asset_for(repo, pattern, tag=None, allow_prerelease=False):
     endpoint = "https://api.github.com/repos/" + repo + "/releases/" + ("tags/" + tag if tag else "latest")
     release = metadata(endpoint)
-    if release.get("draft") or release.get("prerelease"):
+    if release.get("draft") or (release.get("prerelease") and not allow_prerelease):
         raise ValueError("Expected a stable dependency release.")
     matches = [a for a in release["assets"] if re.fullmatch(pattern, a["name"], re.I)]
     if len(matches) != 1:
@@ -87,6 +90,10 @@ def resolve(key):
         return asset_for("cli/cli", r"gh_[\d.]+_windows_amd64\.zip")
     if key == "git":
         return asset_for("git-for-windows/git", r"MinGit-[\d.]+-64-bit\.zip")
+    if key == "gba_recomp":
+        return asset_for("JRickey/gba-recomp", r"gba-recomp-cli-0\.4-x86_64-pc-windows-msvc\.zip", "v0.4")
+    if key == "psx_recomp":
+        return asset_for("RetroPortingToolKit/psxrecomp", r"psxrecomp-cli-windows-x86_64\.zip", "v0.3.7-alpha", allow_prerelease=True)
     raise ValueError("Unknown dependency.")
 
 def marker(key):
@@ -99,6 +106,8 @@ def location(key):
         if root.parent != BASE.resolve() or not root.name.startswith(key + "-"):
             return None
         if key == "ghidra" and data.get("version") != "Ghidra_12.2_build":
+            return None
+        if key in ("gba_recomp", "psx_recomp") and data.get("version") != {"gba_recomp":"v0.4","psx_recomp":"v0.3.7-alpha"}[key]:
             return None
         if key == "java" and java_major(root) < 25:
             return None
@@ -154,7 +163,7 @@ def find_java(minimum=25):
     return None
 
 def status():
-    state = {key: location(key) for key in RUNTIME}
+    state = {key: location(key) for key in SPECS}
     java = find_java(25)
     state["java"] = java / "bin" / ("java.exe" if os.name == "nt" else "java") if java else None
     return state
@@ -265,6 +274,10 @@ def find_root(extracted, key):
     for p in [extracted, *[c for c in extracted.iterdir() if c.is_dir()]]:
         if (p / rel).is_file():
             return p
+    if key in ("gba_recomp", "psx_recomp"):
+        matches = list(extracted.rglob(rel))
+        if len(matches) == 1 and matches[0].is_file():
+            return matches[0].parent
     raise ValueError("Expected executable was not found in " + key + " ZIP.")
 
 def install_one(key, progress):
@@ -335,7 +348,7 @@ def verify_tools():
         p = status()[key]
         if not p:
             raise RuntimeError("Missing tool: " + key)
-        r = subprocess.run([str(p), *args], env=env, capture_output=True, text=True, errors="replace", timeout=60, creationflags=flags)
+        r = managed_process.run([str(p), *args], env=env, capture_output=True, text=True, errors="replace", timeout=60, creationflags=flags)
         if r.returncode:
             raise RuntimeError(key + " failed: " + r.stderr)
         reports.append(key + ": " + (r.stdout or r.stderr).splitlines()[0])
@@ -344,11 +357,11 @@ def verify_tools():
     with tempfile.TemporaryDirectory() as d:
         p = Path(d)
         (p/"test.c").write_text("int main(void){return 0;}\n", encoding="ascii")
-        r = subprocess.run([str(location("llvm")), str(p/"test.c"), "-o", str(p/"test.exe")], env=env,
+        r = managed_process.run([str(location("llvm")), str(p/"test.c"), "-o", str(p/"test.exe")], env=env,
                            capture_output=True, text=True, errors="replace", timeout=90, creationflags=flags)
         if r.returncode:
             raise RuntimeError("Compiler/linker test failed: " + r.stderr)
-        subprocess.run([str(p/"test.exe")], env=env, check=True, timeout=30, creationflags=flags)
+        managed_process.run([str(p/"test.exe")], env=env, check=True, timeout=30, creationflags=flags)
     reports.append("Compiler test passed.")
     reports.append("Ghidra installed. Analysis not tested.")
     return "\n".join(reports)
@@ -358,7 +371,7 @@ def install_admin_python():
         p = tool(name)
         if p and "WindowsApps" not in p:
             try:
-                r = subprocess.run([p, *args, "-c", "import sys; raise SystemExit(sys.version_info < (3,11))"], creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
+                r = managed_process.run([p, *args, "-c", "import sys; raise SystemExit(sys.version_info < (3,11))"], creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
                 if r.returncode == 0:
                     return "Python already available."
             except (OSError, subprocess.TimeoutExpired):
@@ -367,7 +380,7 @@ def install_admin_python():
     if not winget:
         raise RuntimeError("Install Windows App Installer from Microsoft Store.")
     flags = subprocess.CREATE_NO_WINDOW
-    r = subprocess.run([winget,"install","--id","Python.Python.3.13","--exact","--source","winget",
+    r = managed_process.run([winget,"install","--id","Python.Python.3.13","--exact","--source","winget",
                         "--scope","user","--accept-package-agreements","--accept-source-agreements"],
                        capture_output=True, text=True, errors="replace", timeout=1200, creationflags=flags)
     if r.returncode:

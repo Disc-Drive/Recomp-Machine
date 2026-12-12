@@ -1,4 +1,4 @@
-# Recomp Machine v0.5.1
+# Recomp Machine v0.6.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -7,6 +7,26 @@ Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes 
 Ghidra analysis uses the installed Ghidra Java launcher directly, avoiding Windows batch parsing of paths with spaces and parentheses. The Check Ghidra action uses the same launcher.
 
 The Decompile & reconstruct tab includes a resizable live analysis log and export counts. Log reads run in a separate worker, and the elapsed clock runs independently of log output. Temporary log access errors are reported without stopping progress updates. The full log is saved in the project analysis folder. Open full log opens the original file.
+
+## Native recompilation backends
+
+Recomp Machine is platform-independent. Automatic analysis selects the GBA profile for .gba files and uses the normal Ghidra loader for other executable formats. Extract console executables or supply the appropriate loader before analyzing unsupported container formats.
+
+The Build / recompile tab offers these external-tool adapters:
+
+- GBA: JRickey/gba-recomp v0.4, native library generation, 600-frame differential verification, and the upstream play runtime. Windows x64 CLI is downloaded on demand and checked against upstream SHA-256. Play has interpreter fallback and cannot be treated as proof of fully native execution.
+- Nintendo 64: N64Recomp with a user-selected executable and game TOML, including symbols and ROM or ELF information. A game-specific runtime remains necessary.
+- PlayStation: PSXRecomp v0.3.7-alpha CLI, downloaded on demand, with a game TOML. The runtime project must be set up separately.
+- Xbox 360: XenonRecomp with a user-selected executable, game TOML and ppc_context.h. A game-specific runtime remains necessary.
+- Other platforms: custom commands and existing CMake runtime projects. This is not a claim of universal automatic native ports.
+
+Generate code invokes the selected backend, not an AI rewrite. For non-GBA backends, the game TOML is authoritative; ensure it references the selected game revision. Build runtime configures and builds a pre-existing compatible CMake runtime project. Launch game runs the selected native executable without arguments; use custom commands if arguments are required.
+
+## Batch reconstruction
+
+Open a project, connect Bionic and select a model. On Decompile & reconstruct, Run reconstruction uses the newest analysis with exported functions or runs Ghidra first. Each function is reconstructed separately, compiled to an object with Clang, and saved under reconstruction/<analysis>/<model configuration>. Successful objects are reused on subsequent runs. Failed or uncompilable candidates remain available for review. Cancel stops the batch after the current local model response or compiler cancellation. Closing the app closes the window immediately and terminates app-owned tool processes. Local model servers and the deliberate update installer are not stopped.
+
+This is an automated function reconstruction workflow, not a complete native port. Object compilation does not verify equivalent behavior, resolve cross-function symbols, or replace the console graphics, audio and input runtime. Existing complete decompilation projects such as pret/pokeemerald are still the fastest route to game-specific source.
 
 ## GBA analysis
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import managed_process
 import sys
 import tempfile
 import uuid
@@ -53,7 +54,7 @@ def tool(name):
 def command(args, cwd=None, timeout=180):
     args = [tool(args[0]), *map(str, args[1:])]
     reset_dll_search()
-    r = subprocess.run(args, cwd=str(cwd) if cwd else None, env=external_env(),
+    r = managed_process.run(args, cwd=str(cwd) if cwd else None, env=external_env(),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
         errors="replace", timeout=timeout, check=False,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -79,7 +80,7 @@ def start_login():
     reset_dll_search()
     env = external_env()
     env.pop("GH_PROMPT_DISABLED", None)
-    subprocess.Popen([tool("gh"), "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
+    managed_process.spawn([tool("gh"), "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
         creationflags=subprocess.CREATE_NEW_CONSOLE, env=env)
 
 def git(*args):

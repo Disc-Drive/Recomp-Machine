@@ -88,7 +88,7 @@ class CoreTests(unittest.TestCase):
             scripts=str(Path(t)/"Recomp-Machine-main (1)"/"ghidra_scripts")
             args=[str(support/"analyzeHeadless.bat"),str(Path(t)/"Project (1)"),"game",
                   "-import",str(Path(t)/"ROM & backup.gba"),"-scriptPath",scripts]
-            with patch.object(core.subprocess,"run",side_effect=[
+            with patch.object(core.managed_process,"run",side_effect=[
                 SimpleNamespace(returncode=0,stdout="TEST_VAR=abc\n",stderr=""),
                 SimpleNamespace(returncode=0,stdout="-Djava.system.class.loader=ghidra.GhidraClassLoader\n",stderr="")
             ]) as mock:

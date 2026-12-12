@@ -15,9 +15,10 @@ import re
 import time
 import signal
 import dependencies
+import managed_process
 from analysis_run import CANCELLED, PROCESS_TIMEOUT, analysis_options
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light",
@@ -33,7 +34,9 @@ def load_settings():
 def save_settings(settings):
     APP_DIR.mkdir(parents=True, exist_ok=True)
     p = APP_DIR / "settings.json"
-    p.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -213,7 +216,7 @@ def ghidra_java_command(args, env):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
     def launch_support(mode):
-        result = subprocess.run([str(java), "-cp", str(support), "LaunchSupport", str(install), mode],
+        result = managed_process.run([str(java), "-cp", str(support), "LaunchSupport", str(install), mode],
                                 env=env, cwd=str(install), capture_output=True, text=True,
                                 errors="replace", timeout=60, creationflags=flags, shell=False)
         if result.returncode:
@@ -268,6 +271,8 @@ def ghidra_command(ghidra, project, binary, platform, processor="", base="", min
     args = [exe, str(run), "game", "-import", str(b), "-scriptPath",
             str(ROOT / "ghidra_scripts"), "-postScript", "ExportFunctions.java", str(export),
             "-analysisTimeoutPerFile", str(minutes * 60)]
+    if platform == "Automatic" and b.suffix.lower() == ".gba":
+        platform = "GBA raw ARM"
     if platform in ("GBA raw ARM", "GBA loader"):
         processor, base = "ARM:LE:32:v4t", "08000000"
         args += ["-preScript", "SeedGba.java", "true" if full else "false",
@@ -281,7 +286,7 @@ def ghidra_command(ghidra, project, binary, platform, processor="", base="", min
         args += ["-loader", "BinaryLoader", "-loader-baseAddr", base, "-processor", processor.strip()]
     return args, export
 
-def run_command(args, cwd, log, timeout=1800, env_override=None, cancel=None):
+def run_command(args, cwd, log, timeout=1800, env_override=None, cancel=None, append=False):
     if not args or any(not isinstance(a, str) or not a for a in args):
         raise ValueError("Command must be a nonempty JSON array of nonempty strings.")
     args = list(args)
@@ -297,7 +302,7 @@ def run_command(args, cwd, log, timeout=1800, env_override=None, cancel=None):
         command = args
     log = Path(log)
     log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w", encoding="utf-8", errors="replace") as f:
+    with log.open("a" if append else "w", encoding="utf-8", errors="replace") as f:
         f.write("Command: " + repr(args) + "\n\n")
         f.flush()
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
@@ -310,44 +315,31 @@ def run_command(args, cwd, log, timeout=1800, env_override=None, cancel=None):
             return CANCELLED
         if os.name != "nt" and cancel is not None:
             kwargs["start_new_session"] = True
-        proc = subprocess.Popen(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, env=env, **kwargs)
-        deadline = time.monotonic() + timeout
-        while True:
-            if cancel is not None and cancel.is_set():
-                stop_process(proc, kwargs, cancel is not None)
-                f.write("\nAnalysis cancelled\n")
-                return CANCELLED
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                stop_process(proc, kwargs, cancel is not None)
-                f.write("\nProcess timed out\n")
-                if cancel is not None:
-                    return PROCESS_TIMEOUT
-                raise RuntimeError("Tool timed out. Log: " + str(log))
-            try:
-                return proc.wait(timeout=min(0.25, remaining) if cancel is not None else remaining)
-            except subprocess.TimeoutExpired:
-                continue
+        proc = managed_process.spawn(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, env=env, **kwargs)
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                if cancel is not None and cancel.is_set():
+                    stop_process(proc, kwargs, cancel is not None)
+                    f.write("\nAnalysis cancelled\n")
+                    return CANCELLED
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stop_process(proc, kwargs, cancel is not None)
+                    f.write("\nProcess timed out\n")
+                    if cancel is not None:
+                        return PROCESS_TIMEOUT
+                    raise RuntimeError("Tool timed out. Log: " + str(log))
+                try:
+                    return proc.wait(timeout=min(0.25, remaining) if cancel is not None else remaining)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            managed_process.release(proc)
+
 
 def stop_process(proc, kwargs, group=False):
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        killer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
-        try:
-            subprocess.run([str(killer), "/PID", str(proc.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    elif group:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    if proc.poll() is None:
-        proc.kill()
-    proc.wait(timeout=15)
+    managed_process.stop(proc)
 
 
 def tail(path, limit=16000):

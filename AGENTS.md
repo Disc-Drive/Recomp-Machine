@@ -25,3 +25,5 @@ These rules apply to all user-facing copy in this project, including labels, but
 
 - Compile every Python source file and run the unit test suite before publishing a release. Check the exact committed source, not just a draft.
 - Do not claim tests passed unless they were executed. Report any environment limitations.
+
+- Always permit closing the application. Cancel active work automatically and clean up application-owned subprocesses. Never require a separate cancel action before closing.
