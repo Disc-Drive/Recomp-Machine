@@ -9,8 +9,9 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import uuid
+import sys
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300}
@@ -162,7 +163,12 @@ def run_command(args, cwd, log, timeout=1800):
         f.write("Command: " + repr(args) + "\n\n")
         f.flush()
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        proc = subprocess.Popen(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, **kwargs)
+        env = os.environ.copy()
+        if os.name == "nt" and getattr(sys, "frozen", False):
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        proc = subprocess.Popen(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, env=env, **kwargs)
         try:
             return proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:

@@ -1,8 +1,30 @@
-# Recomp Machine — v0.1.0
+# Recomp Machine — v0.2.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
-## Quick start (Windows 11)
+## First executable (Windows 11)
+
+1. Install Python 3.11+ from https://www.python.org/downloads/windows/ with the Python launcher and Tcl/Tk.
+2. Download the main branch (Code > Download ZIP), then extract it. Or clone the repository.
+3. Double-click **Build Windows EXE.cmd**. It installs pinned free PyInstaller into a local virtual environment, runs unit tests, packages the app and smoke-tests its GUI. No GitHub Actions is used. Build output opens in Explorer at dist.
+4. Copy dist/RecompMachine.exe to a writable folder such as Documents/Recomp Machine. Double-click it. No Python install is required to run that executable. Windows SmartScreen may warn because the prototype is not Authenticode-signed. Do not bypass warnings for binaries you do not trust.
+
+The first release must be published from a clean synchronized Git checkout, not a ZIP, because the release manifest records its source commit.
+
+## Updates / Admin
+
+Install Git for Windows (https://git-scm.com/download/win) and GitHub CLI (https://cli.github.com/) for release management. GitHub CLI is also required for private-repository update downloads. Restart the app after installing these tools so PATH is current.
+
+- Open **Updates / Admin**, click **Sign in with GitHub**, complete authentication in the separate console/browser, then click **Check access**. Existing gh authentication works too. No token is stored by Recomp Machine.
+- With GitHub ADMIN or MAINTAIN permission, click **Pull latest source**. This uses a dedicated clean checkout in %LOCALAPPDATA%/RecompMachine/release-source and sets up gh as the Git credential helper (with confirmation). It will not discard local changes.
+- Click **Build EXE + run tests**. The version is taken from the synchronized source, not edited separately in the GUI. The build includes a GUI startup smoke test and emits a SHA-256 manifest tied to the Git commit.
+- Enter release notes and click **Publish update**. The app uploads RecompMachine.exe and release-manifest.json directly to GitHub Releases. It refuses existing tags, stale source or mismatched checksums. Each subsequent release requires incrementing VERSION in core.py on main and rebuilding. No GitHub Actions or artifact storage is used.
+- On an installed EXE, sign in to GitHub CLI (read permission suffices), click **Check for updates**, then **Download & install**. Only a newer stable version is offered. It downloads exact assets from this private repo, checks the manifest and SHA-256, asks for confirmation, closes the app, swaps the executable using Windows PowerShell, preserves the previous EXE, and restarts. Projects/settings are stored separately.
+- **Roll back previous EXE** swaps the previous local executable back. If startup fails entirely, close the app and manually restore the adjacent .previous.exe file. Update errors are recorded in %LOCALAPPDATA%/RecompMachine/update.log.
+
+Checksums detect corruption or mismatches; they are not independent publisher signatures. You must trust the GitHub repository and authenticated release account. EXEs are unsigned. Keep the application in a writable directory, and close other running copies before updating. The release/update path has not yet been exercised on Windows. The local build smoke test does not test live GitHub release publishing or Bionic/Ghidra.
+
+## Quick start (Windows 11, source alternative)
 
 1. Install Python 3.11+ for Windows from https://www.python.org/downloads/windows/ (include Tcl/Tk and the Python launcher).
 2. In GitHub, download the repository via Code > Download ZIP (or clone using Git). Extract it to a normal local folder.
@@ -22,7 +44,7 @@ Windows 11 desktop prototype for local AI-assisted reverse engineering and nativ
 - Generic user-configured external recompiler support through argument arrays. No dedicated N64Recomp/GBARecomp adapters yet; you must supply a valid config and toolchain. No claim that an arbitrary game is portable yet.
 - Ghidra output is not automatically compilable original source. AI output can be incorrect. Build success does not establish behavioral equivalence.
 - No unattended AI shell access, automatic source overwrites or unlimited repair loops. Work happens on the PC. API calls have configurable output and timeout limits; tool runs have a 30-minute limit. The GUI remains responsive during work.
-- No packaged executable or Windows end-to-end validation yet. Source launcher requires Python. No release artifacts or CI runs are configured.
+- Portable EXE build and GUI release management are implemented; Windows end-to-end validation and the first published executable are still pending. Source launcher and release builds require Python; packaged users do not. No CI runs are configured.
 
 ## Local testing
 

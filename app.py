@@ -8,6 +8,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
 import core
+import sys
+from release_panel import ReleasePanel
 
 class App(tk.Tk):
     def __init__(self):
@@ -80,8 +82,8 @@ class App(tk.Tk):
         ttk.Label(header, text="Local AI  /  Reverse engineering  /  Native porting workbench").pack(anchor="w")
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=14)
-        project, settings, analysis, build, logs = [ttk.Frame(self.tabs, padding=12) for _ in range(5)]
-        for t, label in zip((project, settings, analysis, build, logs), ("Project", "Local AI & tools", "Decompile & reconstruct", "Build / recompile", "Activity")):
+        project, settings, analysis, build, logs, releases = [ttk.Frame(self.tabs, padding=12) for _ in range(6)]
+        for t, label in zip((project, settings, analysis, build, logs, releases), ("Project", "Local AI & tools", "Decompile & reconstruct", "Build / recompile", "Activity", "Updates / Admin")):
             self.tabs.add(t, text=label)
         self.field(project, "Project folder", self.folder, lambda: self.choose(self.folder, True))
         self.field(project, "Original game file", self.binary, lambda: self.choose(self.binary))
@@ -147,6 +149,7 @@ class App(tk.Tk):
         self.build_output = self.text(build)
         self.log = self.text(logs)
         self.log.configure(state="disabled")
+        self.release_panel = ReleasePanel(self, releases)
         ttk.Label(self, textvariable=self.status, padding=10).pack(fill="x")
 
     def guard(self, func):
@@ -333,4 +336,14 @@ class App(tk.Tk):
         self.guard(go)
 
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        if not all((core.ROOT / "ghidra_scripts" / name).is_file() for name in ("ExportFunctions.java", "SeedGba.java")):
+            raise SystemExit(2)
+        test_app = App()
+        test_app.withdraw()
+        test_app.update_idletasks()
+        if len(test_app.tabs.tabs()) != 6:
+            raise SystemExit(3)
+        test_app.destroy()
+        raise SystemExit(0)
     App().mainloop()
