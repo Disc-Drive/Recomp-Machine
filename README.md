@@ -1,4 +1,4 @@
-# Recomp Machine v0.9.2
+# Recomp Machine v0.9.3
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -138,6 +138,8 @@ Select a local Bionic model to enable build review. The model receives a bounded
 ### PS2 code loaded during gameplay
 
 Version 0.9.2 adds an experimental CPU interpreter for missing scheduler targets inside the ELF memory ranges, including areas populated after startup. Compiled functions keep priority. The interpreter executes small groups of integer, memory and branch instructions, including branch delay slots, then returns to the scheduler. It reads live guest memory so a game can reuse the same address for different code.
+
+Version 0.9.3 adds COP1 register transfers, single-precision arithmetic, accumulator operations, conversions, comparisons and conditional branches to the interpreter. It reuses PS2Recomp arithmetic helpers. Floating-point flags and rounding are approximate.
 
 An initial missing-target diagnostic can still appear when a compiled function calls into dynamic code. Look for `[PS2 overlay] executing` and subsequent progress in the runtime report. Unsupported instructions stop execution and record the address and instruction word. The interpreter has partial instruction coverage and does not implement full floating-point, vector or multimedia processing. Rebuild existing games to include this runtime change.
 

@@ -52,6 +52,8 @@ def patch(source, ranges):
 
 
 BRIDGE = r'''
+#include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -189,6 +191,89 @@ static void run(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
         case 13: put(rt,a|imm); break;
         case 14: put(rt,a^imm); break;
         case 15: put32(rt,imm<<16); break;
+        case 17: { // COP1: fs, ft and fd share the rd, rt and sa fields.
+            const unsigned fs=rd, ft=rt, fd=sa;
+            constexpr uint32_t condition=0x00800000u;
+            auto bits=[&](unsigned index) {
+                uint32_t value;
+                std::memcpy(&value,&ctx->f[index],4);
+                return value;
+            };
+            auto store=[&](unsigned index,uint32_t value) {
+                std::memcpy(&ctx->f[index],&value,4);
+            };
+            switch(rs) {
+            case 0: put32(rt,bits(fs)); break; // MFC1
+            case 2: put32(rt,fs==31 ? ctx->fcr31 : 0u); break;
+            case 4: store(fs,y); break; // MTC1 transfers bits, including NaN payloads.
+            case 6: if(fs==31) ctx->fcr31=y&0x0183ffffu; break;
+            case 8:
+                if(rt>3) unsupported(pc,word);
+                conditional(bool(ctx->fcr31&condition)==bool(rt&1),bool(rt&2));
+                break;
+            case 20:
+                if(fn!=0x20) unsupported(pc,word);
+                ctx->f[fd]=FPU_CVT_S_W(int32_t(bits(fs)));
+                break;
+            case 16: {
+                const float left=ctx->f[fs], right=ctx->f[ft];
+                float &out=ctx->f[fd];
+                switch(fn) {
+                case 0: out=FPU_ADD_S(left,right); break;
+                case 1: out=FPU_SUB_S(left,right); break;
+                case 2: out=FPU_MUL_S(left,right); break;
+                case 3:
+                    if(right==0.0f) ctx->fcr31|=0x100000u;
+                    out=FPU_DIV_S(left,right);
+                    break;
+                case 4: out=FPU_SQRT_S(right); break;
+                case 5: store(fd,bits(fs)&0x7fffffffu); break;
+                case 6: store(fd,bits(fs)); break;
+                case 7: store(fd,bits(fs)^0x80000000u); break;
+                case 0x16: out=FPU_RSQRT_S(left,right); break;
+                case 0x18: ctx->f_acc=FPU_ADD_S(left,right); break;
+                case 0x19: ctx->f_acc=FPU_SUB_S(left,right); break;
+                case 0x1a: ctx->f_acc=FPU_MUL_S(left,right); break;
+                case 0x1c: case 0x1d: case 0x1e: case 0x1f: {
+                    const float product=FPU_MUL_S(left,right);
+                    const float value=(fn&1) ? FPU_SUB_S(ctx->f_acc,product)
+                                             : FPU_ADD_S(ctx->f_acc,product);
+                    if(fn&2) ctx->f_acc=value;
+                    else out=value;
+                    break;
+                }
+                case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x24: {
+                    // Avoid out-of-range host float-to-integer conversions.
+                    if((bits(fs)&0x7fffffffu)>=0x4f000000u) {
+                        store(fd,(bits(fs)>>31) ? 0x80000000u : 0x7fffffffu);
+                    } else {
+                        float value=left;
+                        if(fn==0x0c) value=std::nearbyint(left);
+                        if(fn==0x0e) value=std::ceil(left);
+                        if(fn==0x0f) value=std::floor(left);
+                        store(fd,uint32_t(int32_t(value)));
+                    }
+                    break;
+                }
+                case 0x28: out=left<right ? right : left; break;
+                case 0x29: out=right<left ? right : left; break;
+                default: {
+                    if(fn<0x30) unsupported(pc,word);
+                    const bool unordered=(bits(fs)&0x7fffffffu)>0x7f800000u ||
+                                         (bits(ft)&0x7fffffffu)>0x7f800000u;
+                    const bool yes=unordered ? bool(fn&1) :
+                        ((fn&2) && left==right) || ((fn&4) && left<right);
+                    if(yes) ctx->fcr31|=condition;
+                    else ctx->fcr31&=~condition;
+                    break;
+                }
+                }
+                break;
+            }
+            default: unsupported(pc,word);
+            }
+            break;
+        }
         case 25: put(rt,a+uint64_t(simm)); break;
         case 30: { auto v=mem.read128(addr&~15u); SET_GPR_VEC(ctx,rt,v); break; }
         case 31: mem.write128(addr&~15u,GPR_VEC(ctx,rt)); break;
