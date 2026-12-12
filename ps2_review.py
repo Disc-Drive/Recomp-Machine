@@ -18,7 +18,7 @@ def inspect(folder, cancel):
                     yield dict(source=path.name,line=line_no,reason=reason,
                                address=f"{int(address,16):08X}",word=word.upper())
 
-def review(project, folder, sha, ai, cancel, notify):
+def review(project, folder, sha, ai, cancel, notify, hybrid=False):
     sites=list(inspect(folder,cancel))
     if cancel.is_set():
         return {}
@@ -30,7 +30,7 @@ def review(project, folder, sha, ai, cancel, notify):
     reconstruction.atomic_text(report,json.dumps(data,indent=2))
     if not sites:
         return summary
-    instrument(folder,sites,cancel)
+    instrument(folder,sites,cancel,hybrid)
     if cancel.is_set():return summary
     notify(f"PS2 translation contains {len(sites)} instruction exceptions")
     if ai:
@@ -74,51 +74,97 @@ HEADERS={"runtime_error":"stdexcept","out_of_range":"stdexcept","memcpy":"cstrin
          "vector":"vector","sqrt":"cmath","isnan":"cmath","isfinite":"cmath",
          "uint32_t":"cstdint","int32_t":"cstdint","uint64_t":"cstdint","int64_t":"cstdint"}
 
-def compile_with_retry(build,folder,log,ai,cancel,notify):
-    """Retry one failed generated-code build, reverting an unsuccessful edit."""
-    log=Path(log)
-    offset=log.stat().st_size if log.exists() else 0
-    result=build()
-    if not result[0] or not ai or cancel.is_set() or not log.is_file():
-        return result
-    with log.open("rb") as stream:
-        stream.seek(max(offset,log.stat().st_size-1024*1024))
-        diagnostics=stream.read().decode(errors="replace").replace(chr(92),"/")
-    match=re.search(r"recomp-generated/([^/\r\n:]+\.cpp):\d+:\d+: (?:fatal )?error: "
-                    r"(?:no member named|unknown type name|use of undeclared identifier) '([a-zA-Z0-9_]+)'",diagnostics)
-    if not match or match[2] not in HEADERS:
-        return result
-    path=Path(folder)/match[1]
-    if not path.is_file() or path.is_symlink() or path.resolve().parent!=Path(folder).resolve():
-        return result
-    header=HEADERS[match[2]]
-    original=path.read_bytes()
-    include=f"#include <{header}>\n".encode()
-    if include.strip() in original:
-        return result
-    client,model,limit=ai
-    notify("Checking missing C++ declaration with local AI")
-    try:
-        choice,reason=client.chat(model,"Return only the standard C++ header name without brackets "
-            "if a missing include explains this compiler error. Otherwise return NONE.\n"+
-            diagnostics[match.start():match.end()+300],min(64,limit))
-    except Exception:
-        return result
-    if reason not in ("stop","unknown") or choice.strip()!=header or cancel.is_set():
-        return result
-    notify("Retrying generated code with "+header)
+ERROR = re.compile(r"recomp-generated/([^/\r\n:]+\.cpp):\d+:\d+: (?:fatal )?error: "
+                   r"(?:no member named|unknown type name|use of undeclared identifier) '([a-zA-Z0-9_]+)'")
+
+MEMORY_ERROR=re.compile(r"out of heap space|java heap space|out of memory|cannot allocate memory|paging file is too small|unable to allocate memory|GC overhead limit exceeded",re.I)
+
+
+def compile_with_retry(build,folder,log,ai,cancel,notify,history=None,workers=None):
+    """Bounded rebuilds, preserving the original staged source on failure."""
+    log,folder=Path(log),Path(folder).resolve()
+    originals={}
+    attempts=set()
     passed=False
+    changed_workers=False
     try:
-        path.write_bytes(include+original)
-        retry=build()
-        passed=retry[0]==0 and not cancel.is_set()
-        if passed:
-            with log.open("a",encoding="utf-8") as out:
-                out.write(f"Verified include <{header}> in {path.name} by rebuilding\n")
-        return retry
+        for cycle in range(4):
+            offset=log.stat().st_size if log.exists() else 0
+            result=build()
+            if cancel.is_set():return result
+            if not result[0]:
+                passed=True
+                if attempts:
+                    with log.open("a",encoding="utf-8") as out:
+                        for name,symbol,header in sorted(attempts):
+                            out.write(f"Verified include <{header}> in {name} by rebuilding\n")
+                return result
+            if cycle==3 or not log.is_file() or not (ai or history):return result
+            with log.open("rb") as stream:
+                stream.seek(max(offset,log.stat().st_size-1024*1024))
+                errors=stream.read().decode(errors="replace").replace(chr(92),"/")
+            resource_change=False
+            if workers is not None and not changed_workers and MEMORY_ERROR.search(errors):
+                jobs=history.prior("workers","memory",shared=True) if history else None
+                if jobs not in (1,2) and ai:
+                    client,model,limit=ai
+                    notify("Asking local AI to adjust compiler memory use")
+                    try:
+                        reply,end=client.chat(model,"The native build ran out of memory. "
+                            "Choose the number of parallel workers for one retry. "
+                            "Return only 1 or 2, or NONE if neither helps.\n"+errors[-3000:],min(128,limit))
+                        if end in ("stop","unknown") and reply.strip() in ("1","2"):
+                            jobs=int(reply.strip())
+                    except Exception:
+                        pass
+                if type(jobs) is int and jobs in (1,2) and not cancel.is_set():
+                    workers["jobs"]=jobs
+                    resource_change=changed_workers=True
+                    notify(f"Reducing parallel build jobs to {jobs}")
+            decisions={}
+            count=len(attempts)
+            for match in ERROR.finditer(errors):
+                name,symbol=match.groups()
+                header=HEADERS.get(symbol)
+                path=folder/name
+                if not header or (name,symbol,header) in attempts:continue
+                if not path.is_file() or path.is_symlink() or path.resolve().parent!=folder:continue
+                include=f"#include <{header}>\n".encode()
+                original=path.read_bytes()
+                if include.strip() in original:continue
+                if symbol not in decisions:
+                    previous=history.prior("header",symbol,shared=True) if history else None
+                    if previous==header:
+                        decisions[symbol]=header
+                        notify("Retesting a previous fix for "+symbol)
+                    elif ai:
+                        client,model,limit=ai
+                        notify("Checking missing C++ declaration with local AI")
+                        try:
+                            choice,reason=client.chat(model,"Return only the standard C++ header name without brackets "
+                                "if a missing include explains this compiler error. Otherwise return NONE.\n"+
+                                errors[match.start():match.end()+300],min(64,limit))
+                            decisions[symbol]=choice.strip() if reason in ("stop","unknown") else None
+                        except Exception:
+                            decisions[symbol]=None
+                    else:decisions[symbol]=None
+                if cancel.is_set():return result
+                if decisions[symbol]!=header:continue
+                originals.setdefault(path,original)
+                path.write_bytes(include+original)
+                attempts.add((name,symbol,header))
+                if len(attempts)>=24:break
+            if (count==len(attempts) and not resource_change) or cancel.is_set():return result
+            notify(f"Retesting generated code, attempt {cycle+1} of 3")
     finally:
         if not passed:
-            path.write_bytes(original)
+            for path,data in originals.items():path.write_bytes(data)
+        if changed_workers:
+            if history:history.record("workers","memory",workers["jobs"],"passed" if passed else "reverted")
+            if not passed:workers.pop("jobs",None)
+        if history:
+            for symbol,header in {(s,h) for _,s,h in attempts}:
+                history.record("header",symbol,header,"passed" if passed else "reverted")
 
 # Record the first instruction actually reached, even if a worker terminates
 # before the runtime can drain its asynchronous Android log.
@@ -126,13 +172,20 @@ TRACE = r'''#include <cstdio>
 #include <cstdlib>
 #include <string>
 namespace {
-inline void recomp_record_trap(const char *message) noexcept {
+inline void recomp_record_trap(const char *message,unsigned pc,unsigned word) noexcept {
     try {
         const char *root = std::getenv("RECOMP_GAME_ROOT");
         const std::string path = std::string(root ? root : ".") + "/.recomp-trap.txt";
         if (auto *file = std::fopen(path.c_str(), "wx")) {
             std::fprintf(file, "%s\n", message);
             std::fclose(file);
+        }
+        if (const char *live=std::getenv("RECOMP_LIVE_DIR")) {
+            const auto fault=std::string(live)+"/.rm-fault";
+            if (auto *file=std::fopen(fault.c_str(),"w")) {
+                std::fprintf(file,"%08x %08x\n",pc,word);
+                std::fclose(file);
+            }
         }
         std::fprintf(stderr, "%s\n", message);
         std::fflush(stderr);
@@ -141,7 +194,7 @@ inline void recomp_record_trap(const char *message) noexcept {
 }
 '''
 
-def instrument(folder,sites,cancel):
+def instrument(folder,sites,cancel,hybrid=False):
     for name in sorted({site["source"] for site in sites}):
         if cancel.is_set():
             return
@@ -149,6 +202,11 @@ def instrument(folder,sites,cancel):
         source=path.read_text(encoding="utf-8")
         def replace(match):
             message="PS2 instruction at 0x"+match[2]+" raw=0x"+match[3]
-            return '{ recomp_record_trap("'+message+'"); '+match[0]+' }'
+            fallback='{ recomp_record_trap("'+message+'",0x'+match[2]+'u,0x'+match[3]+'u); '+match[0]+' }'
+            if not hybrid:return fallback
+            return ('{ if(!recomp_overlay::repair(rdram,ctx,runtime,0x'+match[2]+
+                    'u,0x'+match[3]+'u)) '+fallback+' }')
         if not source.startswith(TRACE):
-            reconstruction.atomic_text(path,TRACE+TRAP.sub(replace,source))
+            declarations=('#include "ps2_runtime.h"\nnamespace recomp_overlay { '
+                          'bool repair(uint8_t*,R5900Context*,PS2Runtime*,uint32_t,uint32_t); }\n') if hybrid else ""
+            reconstruction.atomic_text(path,TRACE+declarations+TRAP.sub(replace,source))

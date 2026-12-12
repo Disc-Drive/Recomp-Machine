@@ -31,12 +31,17 @@ def load_ranges(elf):
     return merged
 
 
-def patch(source, ranges):
+def patch(source, ranges, vector_code="", live_code=""):
     if not ranges:
+        if vector_code: raise ValueError("PS2 ELF contains no usable memory ranges")
         return source
     allowed = " || ".join(f"(pc >= 0x{lo:x}u && pc <= 0x{hi-4:x}u)" for lo, hi in ranges)
+    bridge=BRIDGE.replace("@RANGES@",allowed).replace("// VECTOR_CASES",vector_code)
+    if live_code:
+        bridge=bridge.replace("// LIVE_HELPERS",live_code).replace("/*SLICE*/32","liveSlice(ctx->pc,runtime)")
+        bridge=bridge.replace("// COUNT_STEP","++instructions;")
     edits = [
-        ('#include <stdexcept>', '#include <stdexcept>\n' + BRIDGE.replace("@RANGES@", allowed)),
+        ('#include <stdexcept>', '#include <stdexcept>\n' + bridge),
         ('        if (!m_runtime.hasFunction(context.pc))', '''        const bool nativeEntry = m_runtime.hasFunction(context.pc);
         const bool overlayEntry = !nativeEntry && recomp_overlay::eligible(context.pc) &&
             m_runtime.missingFunctionPolicy() == PS2Runtime::MissingFunctionPolicy::ContinueToTarget;
@@ -44,6 +49,9 @@ def patch(source, ranges):
         ('PS2Runtime::RecompiledFunction function = m_runtime.lookupFunction(context.pc);',
          'PS2Runtime::RecompiledFunction function = overlayEntry ? recomp_overlay::run : m_runtime.lookupFunction(context.pc);'),
     ]
+    if live_code:
+        edits.append(("if (checkpointDue(kGuestDispatchCycles))",
+            "if (checkpointDue(overlayEntry ? kGuestDispatchCycles * recomp_overlay::batch / 32u : kGuestDispatchCycles))"))
     for anchor, replacement in edits:
         if source.count(anchor) != 1:
             raise ValueError("Pinned PS2 scheduler layout changed")
@@ -73,24 +81,33 @@ inline bool eligible(uint32_t pc) {
         std::fprintf(file,"%s\n",message);
         std::fclose(file);
     }
+    if(const char *live=std::getenv("RECOMP_LIVE_DIR")) {
+        const auto fault=std::string(live)+"/.rm-fault";
+        if(auto *file=std::fopen(fault.c_str(),"w")) {
+            std::fprintf(file,"%08x %08x\n",pc,word);
+            std::fclose(file);
+        }
+    }
     throw std::runtime_error(message);
 }
 
 // Execute a bounded slice. Keep each branch and its delay slot together.
 // The scheduler retains ownership of interrupts, scheduling and native dispatch.
-static void run(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+// LIVE_HELPERS
+static void slice(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, unsigned budget) {
     auto &mem=runtime->memory();
     static thread_local unsigned entries=0;
-    if(entries++ < 4) std::fprintf(stderr,"[PS2 overlay] executing pc=0x%08x\n",ctx->pc);
+    if(budget>1 && entries++ < 4) std::fprintf(stderr,"[PS2 overlay] executing pc=0x%08x\n",ctx->pc);
     bool delay=false;
     uint32_t destination=0;
-    for(unsigned steps=0; steps<32 || delay; ++steps) {
+    for(unsigned steps=0; steps<budget || delay; ++steps) {
         const uint32_t pc=ctx->pc;
         if(!eligible(pc)) {
             if(delay) unsupported(pc,0);
             return;
         }
         if(!delay && steps && runtime->hasFunction(pc)) return;
+        // COUNT_STEP
         const uint32_t word=mem.read32(pc);
         const unsigned op=word>>26, rs=(word>>21)&31, rt=(word>>16)&31;
         const unsigned rd=(word>>11)&31, sa=(word>>6)&31, fn=word&63;
@@ -275,6 +292,7 @@ static void run(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
             break;
         }
         case 25: put(rt,a+uint64_t(simm)); break;
+        // VECTOR_CASES
         case 30: { auto v=mem.read128(addr&~15u); SET_GPR_VEC(ctx,rt,v); break; }
         case 31: mem.write128(addr&~15u,GPR_VEC(ctx,rt)); break;
         case 32: put(rt,int8_t(mem.read8(addr))); break;
@@ -297,6 +315,22 @@ static void run(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
         ctx->in_delay_slot=false;
         delay=branch;
     }
+}
+
+static void run(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime) {
+    slice(rdram,ctx,runtime,/*SLICE*/32);
+}
+
+// Static code may contain a trap where a non-branch instruction was not
+// translated. Execute exactly that word and resume the compiled function.
+bool repair(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime, uint32_t pc, uint32_t word) {
+    if(!eligible(pc) || ctx->in_delay_slot || runtime->memory().read32(pc)!=word) return false;
+    const unsigned op=word>>26, fn=word&63;
+    if((op>=1 && op<=7) || (op>=20 && op<=23) ||
+       (!op && (fn==8 || fn==9 || fn==12)) || (op==17 && ((word>>21)&31)==8)) return false;
+    ctx->pc=pc;
+    slice(rdram,ctx,runtime,1);
+    return ctx->pc==pc+4;
 }
 }
 '''

@@ -1,4 +1,4 @@
-# Recomp Machine v0.9.3
+# Recomp Machine v0.10.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -133,7 +133,24 @@ Output names use the input stem, for example `Yakuza Recomp.apk`. Rebuilding rep
 
 Automatic PS2 ISO analysis extracts the BOOT2 executable before starting Ghidra. Batch reconstruction checks the executable digest before reusing exports. The native build uses PS2Recomp directly. **PS2 instruction report** lists generated exception sites even on cached builds. Static sites can include unreachable code. Existing matching Ghidra exports may add context when a function entry matches an instruction address.
 
-Select a local Bionic model to enable build review. The model receives a bounded sample of generated source and diagnostics. For certain missing standard C++ declarations the build may retry once with a matching standard header, discarding failed edits. The model cannot inject executable code. Its proposed instruction implementations require review. Reconstructed C objects remain separate from the PS2 runtime.
+### Bionic and live PS2 sessions
+
+1. In **Local AI & tools**, select the Bionic endpoint and a loaded model. Use **Test inference** and save settings.
+2. Rebuild each game once with version 0.10.0. Use the built-in PS2 workflow with empty runtime fields.
+3. On Windows, **Play Windows** starts the monitor when a model is selected. For Android, install the new debug APK, connect one authorized device over USB and choose **Live Android** in the desktop project. Tap **Play** on the device. Use **Stop** on the PC to end Android monitoring. The Android game can run independently.
+4. **Compatibility history** shows recent build outcomes, live trials, faults and model suggestions for the game. A missing model does not prevent ordinary builds.
+
+The model runs on the PC. The USB connection reads small numeric samples and fault records from the debug app's private files and returns an interpreter batch size. No inference token is included in the APK. The Android monitor uses the platform tools from the selected SDK. It requires a device that allows the debug app's private files to be accessed with run-as.
+
+The controller measures interpreter work, sampled program counters and guest vertical sync. During sustained interpreter activity, Bionic can try 8, 16, 32 or 64 instructions per dispatch. The default is 32. Each trial compares two windows of five samples. The controller requires a 5 percent throughput gain, continued guest progress and at most a 5 percent decline in guest sync rate. It restores the default on failure or significant later regression. A disconnected controller's setting expires after six further sample intervals. Short bursts of interpreted code may never trigger a trial. These measurements do not establish that the game is rendering correctly.
+
+### Automatic testing and repair
+
+Each managed PS2 build compiles and runs a host test of dispatch, branch delay slots, floating-point transfer and packed vector addition with the pinned runtime headers. Both targets use PS2Recomp's memory and hardware services. The build reads 44 two-register vector operations from its translator and calls the corresponding upstream helpers in the interpreter. A translated function that reaches a supported straight-line instruction trap can run that instruction in the interpreter and resume compiled execution. Unsupported control transfers and changed instruction bytes keep the diagnostic path.
+
+On compiler failure, the local model can propose missing standard headers or reduce parallel jobs for memory failures. Repairs are limited to known actions, with at most three rebuilds. Failed source edits are rolled back. Successful compiler fixes can be retried for another game with the same backend revision, target and diagnostic. The local SQLite database is stored at `%LOCALAPPDATA%/RecompMachine/compatibility.sqlite3`. Live settings are specific to the game and retested on a new session.
+
+If the interpreter encounters an unknown opcode, the live monitor can record a model diagnosis and suggested regression test. New instruction implementations still require development. The program never executes model-written shell commands or loads arbitrary model-generated native code into a game. Standalone C reconstruction remains separate.
 
 ### PS2 code loaded during gameplay
 

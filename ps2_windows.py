@@ -16,7 +16,7 @@ def configure(root, boot):
             "-DPS2X_ENABLE_RUNNER_UNITY_BUILD=OFF","-DPS2X_ENABLE_RUNNER_PCH=OFF",
             "-DBUILD_SHARED_LIBS=OFF","-DPS2X_DEFAULT_BOOT_ELF="+boot]
 
-def build(project,root,binary,elf,sha,run,cancel,tar,identity):
+def build(project,root,binary,elf,sha,run,cancel,tar,identity,jobs=4):
     output=project/"artifacts"/"windows"
     output.mkdir(parents=True,exist_ok=True)
     disc=binary.suffix.lower()==".iso"
@@ -25,7 +25,7 @@ def build(project,root,binary,elf,sha,run,cancel,tar,identity):
     rc=run("Configuring PS2 Windows runtime",configure(root,data.name+"/"+elf.name),root)
     if rc:return rc,[]
     rc=run("Building PS2 Windows runtime",["cmake","--build",str(root/"win"),
-           "--target","ps2EntryRunner","--parallel","4"],root,timeout=14400)
+           "--target","ps2EntryRunner","--parallel",str(jobs)],root,timeout=14400)
     if rc:return rc,[]
     runner=root/"win"/"ps2xRuntime"/"ps2EntryRunner.exe"
     if not runner.is_file():

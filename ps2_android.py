@@ -14,6 +14,10 @@ import managed_process
 import android_build
 import ps2_host
 import ps2_overlay
+import ps2_live
+import ps2_mmi
+import ps2_probe
+import compatibility
 import ps2_review
 import ps2_windows
 import ps2_packaging
@@ -296,23 +300,33 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
         notify("Reusing PS2 native source")
         count=stage_generated(generated,installed)
     notify("Checking PS2 instruction coverage")
-    coverage=ps2_review.review(project,installed,sha,options.get("review"),cancel,notify)
+    target="Windows" if windows else "Android"
+    history=compatibility.History("PS2",REVISION,target,sha)
+    coverage=ps2_review.review(project,installed,sha,options.get("review"),cancel,notify,hybrid=True)
     if cancel.is_set():return CANCELLED,[],{}
     notify("Preparing PS2 runtime for dynamically loaded code")
     scheduler=root/ps2_overlay.SCHEDULER
     source=git_text(root,"show","HEAD:"+ps2_overlay.SCHEDULER)
-    patched=ps2_overlay.patch(source,ps2_overlay.load_ranges(elf))+"\n"
+    vector_code=ps2_mmi.generate(git_text(root,"show","HEAD:"+ps2_mmi.ENUMS),
+                                 git_text(root,"show","HEAD:"+ps2_mmi.HELPERS))
+    rc=ps2_probe.verify(root,vector_code,run,history)
+    if rc:return rc,[],{"coverage":coverage,"elf_sha256":sha}
+    patched=ps2_overlay.patch(source,ps2_overlay.load_ranges(elf),vector_code,ps2_live.HELPERS)+"\n"
     if scheduler.read_text(encoding="utf-8")!=patched:
         scheduler.write_text(patched,encoding="utf-8")
     configure_runner(root,package)
+    workers={}
     def checked(build_target):
-        return ps2_review.compile_with_retry(build_target,installed,log,options.get("review"),cancel,notify)
+        result=ps2_review.compile_with_retry(build_target,installed,log,options.get("review"),cancel,notify,history,workers)
+        if not cancel.is_set():
+            history.record("build",core.VERSION,coverage["distinct_addresses"],"passed" if result[0]==0 else "failed")
+        return result
     if windows:
         main=root/ps2_launcher.MAIN_CPP
         original=git_text(root,"show","HEAD:"+ps2_launcher.MAIN_CPP)+"\n"
         if main.read_text(encoding="utf-8")!=original:
             main.write_text(original,encoding="utf-8")
-        rc,paths=checked(lambda:ps2_windows.build(project,root,binary,elf,sha,run,cancel,tar_program,identity))
+        rc,paths=checked(lambda:ps2_windows.build(project,root,binary,elf,sha,run,cancel,tar_program,identity,**workers))
         return rc,paths,{"elf_sha256":sha,"generated_units":count,"coverage":coverage,
                          "validation":"Gameplay unverified"}
     notify("Preparing Android runtime configuration")
@@ -371,10 +385,17 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
             manager.parent,timeout=1800,env=env)
         if rc:return rc,[],{}
     device_root="/storage/emulated/0/Android/data/"+package+"/files"
-    rc,paths=checked(lambda:android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
-        gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources,cache/"b"/sha[:12])),
-        required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
-        env_override=ps2_host.dependency_environment(env),game=binary))
+    def android_target():
+        build_env=ps2_host.dependency_environment(env)
+        args=["-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources,cache/"b"/sha[:12])]
+        if "jobs" in workers:
+            jobs=str(workers["jobs"])
+            args.append("--max-workers="+jobs)
+            build_env["CMAKE_BUILD_PARALLEL_LEVEL"]=jobs
+        return android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
+            gradle_args=args,required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
+            env_override=build_env,game=binary)
+    rc,paths=checked(android_target)
     result={"coverage":coverage,"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
         "package":package,"device_root":device_root,"generated_units":count,
         "launcher":ps2_launcher.ACTIVITY,

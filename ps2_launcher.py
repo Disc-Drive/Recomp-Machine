@@ -90,6 +90,12 @@ public final class GameActivity extends NativeActivity {
         new File(root,".recomp-trap.txt").delete();
         try {
             Os.setenv("RECOMP_GAME_ROOT", root.getAbsolutePath(), true);
+            File live=getFilesDir();
+            for(String name:new String[]{".rm-sample",".rm-control",".rm-fault"})
+                new File(live,name).delete();
+            new File(live,".rm-fault").createNewFile();
+            new File(live,".rm-sample").createNewFile();
+            Os.setenv("RECOMP_LIVE_DIR",live.getAbsolutePath(),true);
             String boot=getIntent().getStringExtra("boot");
             if(boot!=null) Os.setenv("RECOMP_BOOT_FILE",boot,true);
         }

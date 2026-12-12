@@ -27,6 +27,8 @@ import diagnostics
 from output_dialog import OutputDialog
 import android_build
 import ps2_android
+import compatibility
+import live_repair
 import webbrowser
 from live_log import LogPump
 from analysis_run import analysis_options, analysis_result
@@ -239,6 +241,10 @@ class App(tk.Tk):
         self.btn(row,"Output report",self.show_output_report)
         self.btn(row,"PS2 instruction report",self.instruction_report)
         self.btn(row,"Export PS2 game folder",self.export_ps2)
+        row=ttk.Frame(result)
+        row.pack(fill="x")
+        self.btn(row,"Live Android",self.live_android)
+        self.btn(row,"Compatibility history",self.compatibility_history)
         ttk.Label(result,textvariable=self.native_status,style="Heading.TLabel",wraplength=780).pack(anchor="w",pady=(8,2))
         ttk.Label(result,textvariable=self.artifact_status,wraplength=780).pack(anchor="w")
         self.workflow_bar=ttk.Progressbar(result,mode="indeterminate")
@@ -896,7 +902,10 @@ class App(tk.Tk):
                     stage = self.workflow_events.get_nowait()
                 except queue.Empty:
                     break
-                self.native_status.set(stage)
+                if stage.startswith("Local model review: "):
+                    self.note(stage)
+                    self.native_status.set("Local model review saved in Activity")
+                else:self.native_status.set(stage)
             for _ in range(50):
                 try:
                     message = self.batch_events.get_nowait()
@@ -1373,14 +1382,67 @@ class App(tk.Tk):
                 lambda: self.native_task("Building runtime",work))
         self.guard(go, report=True)
 
+    def live_model(self):
+        model=self.vars["model"].get().strip()
+        if not model:return None
+        return self.client(),model,int(self.vars["max_tokens"].get())
+
+    def live_android(self):
+        def go():
+            info=(self.build_report or {}).get("ps2_android")
+            if not info:raise ValueError("Build a PS2 Android game first")
+            ai=self.live_model()
+            if not ai:raise ValueError("Select a local AI model")
+            sdk=android_build.sdk_root(self.vars["android_sdk"].get())
+            history=compatibility.History("PS2",ps2_android.REVISION,"Android",info["elf_sha256"])
+            def work(cancel,log):
+                device=live_repair.Device(sdk,info["package"])
+                live_repair.monitor(device,ai,history,cancel,self.workflow_events.put)
+                return 0,str(log)
+            self.native_task("Connecting to Android",work)
+        self.guard(go)
+
+    def compatibility_history(self):
+        def go():
+            report=self.build_report or {}
+            info=report.get("ps2_android") or report.get("ps2_windows")
+            if not info:raise ValueError("Build a PS2 game first")
+            history=compatibility.History("PS2",ps2_android.REVISION,"",info["elf_sha256"])
+            items=history.recent()
+            self.note("Compatibility history\n"+"\n".join(" | ".join(row[:5])+
+                      (" | "+str(json.loads(row[5])) if row[5] else "") for row in items)
+                      if items else "No compatibility history yet")
+            self.tabs.select(self.activity_page)
+        self.guard(go)
+
     def launch_runtime(self):
         def go():
             executable = native_backends.existing_file(self.runtime_exe.get(), "native game executable")
-            if (self.build_report or {}).get("ps2_windows") and str(executable) in self.build_report["artifacts"]:
-                (executable.parent/".recomp-trap.txt").unlink(missing_ok=True)
-            self.native_task("Running game",lambda cancel,log: (
-                core.run_command([str(executable)],executable.parent,log,timeout=86400,cancel=cancel),
-                str(executable.parent)))
+            info=(self.build_report or {}).get("ps2_windows")
+            managed=info and str(executable) in self.build_report["artifacts"]
+            if managed:(executable.parent/".recomp-trap.txt").unlink(missing_ok=True)
+            ai=self.live_model() if managed else None
+            def work(cancel,log):
+                env=dependencies.environment()
+                stop=threading.Event()
+                if ai:
+                    history=compatibility.History("PS2",ps2_android.REVISION,"Windows",info["elf_sha256"])
+                    folder=executable.parent
+                    env["RECOMP_LIVE_DIR"]=str(folder)
+                    for name in (".rm-sample",".rm-control",".rm-fault"):
+                        (folder/name).unlink(missing_ok=True)
+                    thread=threading.Thread(target=live_repair.monitor,args=(
+                        live_repair.Desktop(folder),ai,history,stop,self.workflow_events.put),daemon=True)
+                    thread.start()
+                try:
+                    rc=core.run_command([str(executable)],executable.parent,log,timeout=86400,
+                                        cancel=cancel,env_override=env)
+                    if ai and not cancel.is_set() and (folder/".rm-fault").is_file():
+                        cancel.wait(1)
+                    return rc,str(executable.parent)
+                finally:
+                    stop.set()
+            self.native_task("Running game",work)
         self.guard(go, report=True)
 
     def build(self):
