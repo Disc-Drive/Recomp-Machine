@@ -69,6 +69,37 @@ class CoreTests(unittest.TestCase):
             log.write_text("ERROR: The java command could not be found in your PATH or with JAVA_HOME.\n")
             self.assertEqual(core.ghidra_error(log,1),"Ghidra could not find a compatible JDK.")
 
+    def test_ghidra_paths_without_shell(self):
+        import os
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / "Ghidra (test)"
+            support = root / "support"
+            utility = root / "Ghidra" / "Framework" / "Utility" / "lib"
+            support.mkdir(parents=True)
+            utility.mkdir(parents=True)
+            (support/"LaunchSupport.jar").touch()
+            (utility/"Utility.jar").touch()
+            home = Path(t)/"Java (test)"
+            (home/"bin").mkdir(parents=True)
+            java=home/"bin"/("java.exe" if os.name=="nt" else "java")
+            java.touch()
+            scripts=str(Path(t)/"Recomp-Machine-main (1)"/"ghidra_scripts")
+            args=[str(support/"analyzeHeadless.bat"),str(Path(t)/"Project (1)"),"game",
+                  "-import",str(Path(t)/"ROM & backup.gba"),"-scriptPath",scripts]
+            with patch.object(core.subprocess,"run",side_effect=[
+                SimpleNamespace(returncode=0,stdout="TEST_VAR=abc\n",stderr=""),
+                SimpleNamespace(returncode=0,stdout="-Djava.system.class.loader=ghidra.GhidraClassLoader\n",stderr="")
+            ]) as mock:
+                env={"JAVA_HOME":str(home)}
+                command=core.ghidra_java_command(args,env)
+            self.assertEqual(command[0],str(java))
+            self.assertEqual(command[-len(args[1:]):],args[1:])
+            self.assertEqual(env["TEST_VAR"],"abc")
+            self.assertIn("ghidra.app.util.headless.AnalyzeHeadless",command)
+            self.assertTrue(all(call.kwargs["shell"] is False for call in mock.call_args_list))
+
     def test_run_command(self):
         import sys
         with tempfile.TemporaryDirectory() as d:

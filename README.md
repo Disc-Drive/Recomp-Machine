@@ -1,8 +1,10 @@
-# Recomp Machine v0.4.1
+# Recomp Machine v0.4.2
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
 Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes apply immediately and are saved automatically. Native Windows dialogs may follow the system appearance.
+
+Ghidra analysis uses the installed Ghidra Java launcher directly, avoiding Windows batch parsing of paths with spaces and parentheses. The Check Ghidra action uses the same launcher.
 
 ## Automatic dependency setup (Windows 11 x64)
 
