@@ -11,10 +11,12 @@ from analysis_run import analysis_result
 SCHEMA = 1
 MAX_INPUT = 60000
 
-def latest_export(project):
+def latest_export(project, boot_sha=None):
     runs = Path(project) / "analysis"
     candidates = [p for p in runs.glob("*/functions") if (p/"summary.txt").is_file()
-                  and any(p.glob("*.c"))]
+                  and any(p.glob("*.c"))
+                  and (not boot_sha or ((p.parent/"boot.sha256").is_file()
+                       and (p.parent/"boot.sha256").read_text().strip()==boot_sha))]
     return max(candidates, key=lambda p: (p/"summary.txt").stat().st_mtime_ns, default=None)
 
 def atomic_text(path, text):

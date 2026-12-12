@@ -1,5 +1,6 @@
 """Build an existing Android native runtime with its own Gradle project."""
-import hashlib
+import re
+import tempfile
 import os
 from pathlib import Path
 import shutil
@@ -113,8 +114,23 @@ def apks(root):
     return {p.resolve():(p.stat().st_mtime_ns,p.stat().st_size)
             for p in Path(root).glob("**/build/outputs/apk/**/*.apk") if p.is_file()}
 
+def game_title(binary):
+    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(binary).stem).strip(" .")
+    title = re.sub(r"(?i)\s+recomp$", "", title[:100]).rstrip(" .")
+    return (title or "Game") + " Recomp"
+
+def publish(source, target):
+    # Replace only after the entire verified artifact has been copied.
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
 def build(project, folder, sdk_choice, java_choice, cancel, log, notify,
-          gradle_args=(), required_library=None, gradle_executable=None, env_override=None):
+          gradle_args=(), required_library=None, gradle_executable=None, env_override=None, game=None):
     root = gradle_root(folder, allow_no_wrapper=bool(gradle_executable))
     sdk, java = sdk_root(sdk_choice), java_root(java_choice)
     env = environment(sdk,java) if env_override is None else dict(env_override)
@@ -155,16 +171,12 @@ def build(project, folder, sdk_choice, java_choice, cancel, log, notify,
     dest = Path(project)/"artifacts"/"android"
     dest.mkdir(parents=True,exist_ok=True)
     outputs = []
-    for apk in accepted:
+    for index, apk in enumerate(accepted, 1):
         if cancel.is_set():
             return CANCELLED, outputs
-        with apk.open("rb") as stream:
-            digest = hashlib.file_digest(stream,"sha256").hexdigest()[:12]
-        target = dest/(apk.stem+"-"+digest+".apk")
-        if not target.exists():
-            tmp = target.with_suffix(".tmp")
-            shutil.copyfile(apk,tmp)
-            os.replace(tmp,target)
+        suffix = "" if index == 1 else f" {index}"
+        target = dest/(game_title(game or project) + suffix + ".apk")
+        publish(apk, target)
         outputs.append(str(target))
     return 0, outputs
 

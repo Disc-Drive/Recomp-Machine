@@ -79,6 +79,9 @@ def plan(options,binary):
     if "Windows" in selected:
         if runtime:
             actions.append("Windows runtime build")
+        elif backend==ps2_android.PROFILE:
+            actions.append("PS2 native Windows build")
+            generate=False
         elif backend==native.PROFILES[1]:
             actions.extend(("Native translation","Differential verification"))
             generate=False
@@ -116,6 +119,8 @@ def required(options,binary):
         keys.extend(dependencies.missing_commands(["cmake","ninja","clang","clang++"]))
     if "PS2 native Android build" in actions:
         keys.extend(ps2_android.required())
+    elif "PS2 native Windows build" in actions:
+        keys.extend(ps2_android.required(android=False))
     return tuple(dict.fromkeys(keys))
 
 def run(project,binary,options,sdk,java,cancel,log,notify):
@@ -163,7 +168,15 @@ def run(project,binary,options,sdk,java,cancel,log,notify):
     for target in targets(options):
         if target=="Windows":
             runtime=options["runtime"].strip()
-            if not runtime:
+            if not runtime and backend==ps2_android.PROFILE:
+                def make_windows():
+                    rc,paths,info=ps2_android.build(project,binary,options,sdk,java,cancel,log,ps2_stage,windows=True)
+                    report["ps2_windows"]=info
+                    report["artifacts"].extend(paths)
+                    return rc
+                rc=step("PS2 Windows build",make_windows)
+                if rc:return rc,report
+            elif not runtime:
                 rc=step("Translating game",lambda:translate("generate"))
                 if rc:return rc,report
                 rc=step("Comparing 600 frames",lambda:translate("verify"))
@@ -196,7 +209,7 @@ def run(project,binary,options,sdk,java,cancel,log,notify):
                     rc,paths,info=ps2_android.build(project,binary,options,sdk,java,cancel,log,ps2_stage)
                     report["ps2_android"]=info
                 else:
-                    rc,paths=android_build.build(project,root,sdk,java,cancel,log,notify)
+                    rc,paths=android_build.build(project,root,sdk,java,cancel,log,notify,game=binary)
                 report["artifacts"].extend(paths)
                 return rc
             rc=step("PS2 Android build" if not root and backend==ps2_android.PROFILE else "Packaging Android runtime",make_apk)

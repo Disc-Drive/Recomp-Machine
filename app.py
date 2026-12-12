@@ -234,7 +234,11 @@ class App(tk.Tk):
         self.btn(row,"Install Android",lambda:self.play_output("Android"))
         self.btn(row,"Open output",self.open_artifacts)
         ttk.Button(row,text="View build log",command=self.view_build_log).pack(side="left",padx=6)
-        ttk.Button(result,text="Output report",command=self.show_output_report).pack(anchor="w",pady=(2,0))
+        row=ttk.Frame(result)
+        row.pack(fill="x",pady=(2,0))
+        self.btn(row,"Output report",self.show_output_report)
+        self.btn(row,"PS2 instruction report",self.instruction_report)
+        self.btn(row,"Export PS2 game folder",self.export_ps2)
         ttk.Label(result,textvariable=self.native_status,style="Heading.TLabel",wraplength=780).pack(anchor="w",pady=(8,2))
         ttk.Label(result,textvariable=self.artifact_status,wraplength=780).pack(anchor="w")
         self.workflow_bar=ttk.Progressbar(result,mode="indeterminate")
@@ -478,6 +482,8 @@ class App(tk.Tk):
         platform=backend if backend!="Custom" else "Custom platform"
         if options["target"]=="Windows" and backend==native_backends.PROFILES[1] and not options["runtime"]:
             hint="Translate and compare game behavior with the upstream runtime"
+        elif backend==ps2_android.PROFILE and not options["runtime"] and "Windows" in options["target"]:
+            hint="Build the PS2 game for "+options["target"]
         elif "Android" in options["target"] and not (options["android_runtime"] or options["runtime"]):
             hint="Automatic PS2 Android build from ISO or ELF" if backend==ps2_android.PROFILE else "Select an Android runtime project"
         elif options["target"]!="Android" and not options["runtime"]:
@@ -556,13 +562,24 @@ class App(tk.Tk):
             self.update_artifacts()
             self.record_diagnostic("Build result",exit_code=rc,status=self.native_status.get(),report=report)
             self.note(self.native_status.get()+"\nLog: "+str(log))
+        model=self.vars["model"].get().strip()
+        if model and workflow.profile(options,binary)==ps2_android.PROFILE:
+            try:
+                options=dict(options,review=(self.client(),model,int(self.vars["max_tokens"].get())))
+            except ValueError:
+                self.note("Check local AI settings. Continuing without AI review.")
         self.task("Building game",lambda:workflow.run(project,binary,options,sdk,java,cancel,log,self.workflow_events.put),done,diagnose=True)
 
     def update_artifacts(self):
         report=self.build_report or {}
         files=[Path(p) for p in report.get("artifacts",[]) if Path(p).is_file()]
         if files:
-            self.artifact_status.set("Output: "+", ".join(p.name for p in files))
+            text="Output: "+", ".join(p.name for p in files)
+            info=report.get("ps2_android") or report.get("ps2_windows") or {}
+            count=info.get("coverage",{}).get("distinct_addresses",0)
+            if count:
+                text+=f" | Unsupported instructions at {count} addresses"
+            self.artifact_status.set(text)
         elif report.get("runtime_build"):
             self.artifact_status.set("Output: "+report["runtime_build"])
         elif report.get("steps"):
@@ -570,12 +587,37 @@ class App(tk.Tk):
         else:
             self.artifact_status.set("No build yet")
 
+    def export_ps2(self):
+        def go():
+            project=self.require_project()
+            _,binary=core.open_project(project)
+            self.native_task("Exporting PS2 game files",lambda cancel,log:ps2_android.export_disc(project,binary,cancel,log))
+        self.guard(go,report=True)
+
+    def instruction_report(self):
+        def go():
+            project=self.require_project()
+            report=self.build_report or {}
+            info=report.get("ps2_android") or report.get("ps2_windows") or {}
+            path=Path(info.get("coverage",{}).get("report","")).resolve()
+            if not path.is_relative_to((project/"artifacts"/"ps2").resolve()) or path.name!="instructions.json" or not path.is_file():
+                raise ValueError("Build a PS2 game first")
+            data=json.loads(path.read_text(encoding="utf-8"))
+            self.note("PS2 instruction report\n"+str(path)+"\n"+
+                      data.get("review",{}).get("text","")+"\n"+
+                      json.dumps(data["groups"],indent=2)+"\n"+
+                      json.dumps(data["sites"][:50],indent=2))
+            self.tabs.select(self.activity_page)
+        self.guard(go)
+
     def open_artifacts(self):
         def go():
             project=self.require_project()
             report=self.build_report or {}
             files=[Path(p) for p in report.get("artifacts",[]) if Path(p).is_file()]
-            if files:
+            if len({p.parent for p in files})>1:
+                folder=project/"artifacts"
+            elif files:
                 folder=files[0].parent
             else:
                 folder=Path(report.get("runtime_build") or report.get("native_folder") or project/"artifacts")
@@ -601,7 +643,7 @@ class App(tk.Tk):
                     self.native_task("Installing PS2 game",lambda cancel,log:(ps2_android.install(apk,binary,ps2_info,sdk,cancel,log,self.workflow_events.put),str(Path(apk).parent)))
                 else:
                     self.native_task("Installing APK",lambda cancel,log:(android_build.install(apk,sdk,cancel,log),str(Path(apk).parent)))
-            elif self.runtime_exe.get():
+            elif self.runtime_exe.get() and not (self.build_report or {}).get("ps2_windows"):
                 self.launch_runtime()
             elif len([p for p in (self.build_report or {}).get("artifacts",[]) if p.lower().endswith(".exe") and Path(p).is_file()])==1:
                 path=next(p for p in self.build_report["artifacts"] if p.lower().endswith(".exe") and Path(p).is_file())
@@ -1078,8 +1120,15 @@ class App(tk.Tk):
         def go():
             heap, minutes = analysis_options(self.vars["ghidra_heap"].get(), self.vars["analysis_minutes"].get())
             full = self.vars["full_gba_analysis"].get() == "true"
+            if (Path(binary).suffix.lower()==".iso" and Path(binary).parent!=p/"analysis"/"ps2-boot"
+                    and self.platform.get()=="Automatic" and workflow.profile(self.project_options(),binary)==ps2_android.PROFILE):
+                self.task("Reading PS2 boot executable",lambda:ps2_android.analysis_elf(p,binary),
+                          lambda elf:self.start_analysis(p,elf,path,next_step),diagnose=True)
+                return
             args, export = core.ghidra_command(path, p, binary, self.platform.get(), self.processor.get(),
                                                self.base.get(), minutes=minutes, full=full)
+            if Path(binary).parent == p/"analysis"/"ps2-boot":
+                (export.parent/"boot.sha256").write_text(ps2_android.identity(binary))
             log = export.parent / "ghidra.log"
             settings = core.load_settings()
             for key in ("ghidra_heap", "analysis_minutes", "full_gba_analysis"):
@@ -1131,6 +1180,20 @@ class App(tk.Tk):
             limit = int(self.vars["max_tokens"].get())
             if not 1 <= limit <= 32768:
                 raise ValueError("Enter a token limit from 1 to 32768.")
+            _, original = core.open_project(project)
+            if Path(original).suffix.lower()==".iso" and self.platform.get()=="Automatic" and workflow.profile(self.project_options(),original)==ps2_android.PROFILE:
+                def prepared(elf):
+                    export=reconstruction.latest_export(project,ps2_android.identity(elf))
+                    def begin():
+                        if export:
+                            self.start_reconstruction(project,export,client,model,limit)
+                        else:
+                            self.start_analysis(project,elf,path,lambda result:self.start_reconstruction(project,result,client,model,limit))
+                    keys=list(dependencies.missing_commands(["clang"]))
+                    if not export:keys.extend(core.missing_ghidra_tools(path))
+                    self.with_dependencies(keys,begin)
+                self.task("Reading PS2 boot executable",lambda:ps2_android.analysis_elf(project,original),prepared,diagnose=True)
+                return
             export = reconstruction.latest_export(project)
             path = self.vars["ghidra"].get()
             keys = list(dependencies.missing_commands(["clang"]))
@@ -1272,7 +1335,7 @@ class App(tk.Tk):
             if profile == "Custom":
                 raise ValueError("Choose a backend or use a custom build command.")
             if profile == ps2_android.PROFILE:
-                raise ValueError("Select Android on the Project page and choose Start build for PS2.")
+                raise ValueError("Choose Start build on the Project page for PS2.")
             if action != "generate" and profile != native_backends.PROFILES[1]:
                 raise ValueError("Use Build runtime and Launch game for this backend.")
             chosen = self.native_tool.get().strip()
@@ -1313,6 +1376,8 @@ class App(tk.Tk):
     def launch_runtime(self):
         def go():
             executable = native_backends.existing_file(self.runtime_exe.get(), "native game executable")
+            if (self.build_report or {}).get("ps2_windows") and str(executable) in self.build_report["artifacts"]:
+                (executable.parent/".recomp-trap.txt").unlink(missing_ok=True)
             self.native_task("Running game",lambda cancel,log: (
                 core.run_command([str(executable)],executable.parent,log,timeout=86400,cancel=cancel),
                 str(executable.parent)))

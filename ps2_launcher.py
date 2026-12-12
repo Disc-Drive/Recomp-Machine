@@ -10,7 +10,7 @@ GAME_ACTIVITY = "com.ps2x.runner.GameActivity"
 JAVA_DIR = "android/app/src/main/java/com/ps2x/runner"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 
-def patch_manifest(source):
+def patch_manifest(source,title=None):
     ET.register_namespace("android", ANDROID[1:-1])
     tree=ET.fromstring(source)
     app=tree.find("application")
@@ -26,6 +26,8 @@ def patch_manifest(source):
     for entry in native.findall("intent-filter"):
         native.remove(entry)
     app.set(ANDROID+"hasCode","true")
+    if title:
+        app.set(ANDROID+"label",title.replace("$","＄").replace("@","＠").replace("?","？"))
     launcher=ET.SubElement(app,"activity",{
         ANDROID+"name":ACTIVITY,ANDROID+"exported":"true",
         ANDROID+"configChanges":"orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation"})
@@ -80,6 +82,7 @@ public final class GameActivity extends NativeActivity {
     @Override public void onCreate(Bundle state) {
         File root = getExternalFilesDir(null);
         if (root == null) throw new IllegalStateException("Game storage is unavailable");
+        new File(root,".recomp-trap.txt").delete();
         try { Os.setenv("RECOMP_GAME_ROOT", root.getAbsolutePath(), true); }
         catch (Exception e) { throw new IllegalStateException("Cannot configure game storage", e); }
         super.onCreate(state);
@@ -134,7 +137,7 @@ public final class LauncherActivity extends Activity {
         int pad = (int)(24 * getResources().getDisplayMetrics().density);
         panel.setPadding(pad,pad,pad,pad);
         TextView heading = new TextView(this);
-        heading.setText("PS2 game"); heading.setTextSize(26);
+        heading.setText(getApplicationInfo().loadLabel(getPackageManager())); heading.setTextSize(26);
         panel.addView(heading);
         TextView detail = new TextView(this);
         detail.setText("Import the original game folder, then play.\nExpected executable: " + BOOT);
@@ -332,6 +335,14 @@ public final class LauncherActivity extends Activity {
             } catch(Exception e) { out.append("Exit history unavailable\n"); }
         }
         if(root!=null) {
+            File trap=new File(root,".recomp-trap.txt");
+            if(trap.isFile()) {
+                try(FileInputStream input=new FileInputStream(trap)) {
+                    byte[] bytes=new byte[256];
+                    int n=input.read(bytes);
+                    if(n>0) out.append(new String(bytes,0,n,java.nio.charset.StandardCharsets.UTF_8));
+                } catch(IOException e) { out.append("Cannot read instruction report\n"); }
+            }
             File log=new File(root,".recomp-runtime.log");
             if(log.isFile()) {
                 try(RandomAccessFile input=new RandomAccessFile(log,"r")) {
@@ -358,10 +369,10 @@ def java_source(boot,sha,disc):
         raise ValueError("Invalid Android boot identity")
     return LAUNCHER_JAVA.replace("__BOOT__",boot).replace("__SHA__",sha).replace("__DISC__","true" if disc else "false")
 
-def write(root,read_original,boot,sha,disc):
+def write(root,read_original,boot,sha,disc,title=None):
     root=Path(root)
     files={
-        MANIFEST:patch_manifest(read_original(MANIFEST)),
+        MANIFEST:patch_manifest(read_original(MANIFEST),title),
         MAIN_CPP:patch_main(read_original(MAIN_CPP))+"\n",
         JAVA_DIR+"/LauncherActivity.java":java_source(boot,sha,disc),
         JAVA_DIR+"/GameActivity.java":GAME_JAVA,

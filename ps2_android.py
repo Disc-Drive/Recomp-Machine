@@ -1,4 +1,4 @@
-"""Experimental PS2-to-Android pipeline using upstream PS2Recomp, not an emulator frontend."""
+"""Shared PS2Recomp translation and Windows and Android packaging."""
 import hashlib
 import json
 import os
@@ -13,6 +13,8 @@ import dependencies
 import managed_process
 import android_build
 import ps2_host
+import ps2_review
+import ps2_windows
 import ps2_packaging
 import ps2_launcher
 from analysis_run import CANCELLED
@@ -22,9 +24,9 @@ REVISION = "a25c97a4284aab547cbf6f50758238c8cf4ac827"
 PROFILE = "PlayStation 2 - PS2Recomp"
 MAX_ELF = 128 * 1024 * 1024
 
-def required():
+def required(android=True):
     return (*dependencies.missing_commands(["git","cmake","ninja","clang","clang++"]),
-            *(() if dependencies.location("gradle89") else ("gradle89",)))
+            *(() if not android or dependencies.location("gradle89") else ("gradle89",)))
 
 def identity(path):
     with Path(path).open("rb") as stream:
@@ -116,6 +118,27 @@ def extract_boot(binary,root):
     target.write_bytes(data)
     return target,hashlib.sha256(data).hexdigest()
 
+def analysis_elf(project,binary):
+    return extract_boot(binary,Path(project)/"analysis"/"ps2-boot")[0]
+
+def export_disc(project,binary,cancel,log):
+    binary=Path(binary).resolve()
+    if binary.suffix.lower()!=".iso":
+        raise ValueError("Choose a PS2 disc image")
+    elf=analysis_elf(project,binary)
+    output=Path(project)/"artifacts"/"ps2-data"
+    output.mkdir(parents=True,exist_ok=True)
+    def run(stage,args,cwd,timeout):
+        return core.run_command(args,cwd,log,timeout=timeout,cancel=cancel,append=True)
+    key=identity(binary)
+    windows=Path(project)/"artifacts"/"windows"
+    if (windows/("game-"+key[:12])).is_dir():
+        output=windows
+    rc,folder=ps2_windows.extract(output,binary,elf,identity(elf),run,cancel,tar_program,identity,key)
+    if not rc and not cancel.is_set():
+        os.startfile(str(folder))
+    return rc,str(folder or output)
+
 def git_text(root,*args):
     git=dependencies.tool("git")
     if not git:raise ValueError("Git is required for PS2Recomp")
@@ -190,7 +213,7 @@ def use_config(config,elf,out):
     target.write_text(text,encoding="utf-8")
     return target,Path(config).resolve().parent
 
-def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
+def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,windows=False):
     project=Path(project).resolve()
     binary=Path(binary).resolve()
     short=hashlib.sha256(str(project).encode()).hexdigest()[:12]
@@ -271,10 +294,23 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     else:
         notify("Reusing PS2 native source")
         count=stage_generated(generated,installed)
-    notify("Preparing Android runtime configuration")
+    notify("Checking PS2 instruction coverage")
+    coverage=ps2_review.review(project,installed,sha,options.get("review"),cancel,notify)
+    if cancel.is_set():return CANCELLED,[],{}
     configure_runner(root,package)
+    def checked(build_target):
+        return ps2_review.compile_with_retry(build_target,installed,log,options.get("review"),cancel,notify)
+    if windows:
+        main=root/ps2_launcher.MAIN_CPP
+        original=git_text(root,"show","HEAD:"+ps2_launcher.MAIN_CPP)+"\n"
+        if main.read_text(encoding="utf-8")!=original:
+            main.write_text(original,encoding="utf-8")
+        rc,paths=checked(lambda:ps2_windows.build(project,root,binary,elf,sha,run,cancel,tar_program,identity))
+        return rc,paths,{"elf_sha256":sha,"generated_units":count,"coverage":coverage,
+                         "validation":"Gameplay unverified"}
+    notify("Preparing Android runtime configuration")
     ps2_packaging.remove_desktop_settings(root)
-    ps2_launcher.write(root,lambda name:git_text(root,"show","HEAD:"+name),elf.name,sha,binary.suffix.lower()==".iso")
+    ps2_launcher.write(root,lambda name:git_text(root,"show","HEAD:"+name),elf.name,sha,binary.suffix.lower()==".iso",android_build.game_title(binary))
     # Fetch the existing Android dependencies outside CMake so the SDK's
     # older CMake does not launch nested Ninja dependency builds on Windows.
     android_sources=cache/"a4"
@@ -328,11 +364,11 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
             manager.parent,timeout=1800,env=env)
         if rc:return rc,[],{}
     device_root="/storage/emulated/0/Android/data/"+package+"/files"
-    rc,paths=android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
+    rc,paths=checked(lambda:android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
         gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources,cache/"b"/sha[:12])),
         required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
-        env_override=ps2_host.dependency_environment(env))
-    result={"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
+        env_override=ps2_host.dependency_environment(env),game=binary))
+    result={"coverage":coverage,"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
         "package":package,"device_root":device_root,"generated_units":count,
         "launcher":ps2_launcher.ACTIVITY,
         "analysis":"Custom function map" if config else "Upstream heuristic analyzer",

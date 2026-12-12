@@ -1,4 +1,4 @@
-# Recomp Machine v0.8.5
+# Recomp Machine v0.9.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -14,11 +14,11 @@ The Project page is the starting point. Create or open a project, select a Windo
 
 Find existing projects computes the original file's SHA-1 locally and shows exact known revision matches from a small curated catalog and platform references. It does not download or execute arbitrary third-party repositories. For other games, consult the upstream recompiler and prepare the appropriate runtime project.
 
-The guided Windows route for GBA without an external runtime generates native code and compares 600 frames. It does not prove full game compatibility. Other backends use an existing CMake runtime, optionally generating code first. CMake and Gradle reuse incremental output. A project report records completed steps and artifacts. Diagnose with AI sends the build log and settings to the configured local model; it does not automatically execute model-generated commands.
+The guided Windows route for GBA without an external runtime generates native code and compares 600 frames. It does not prove full game compatibility. Other backends except PS2 use an existing CMake runtime, optionally generating code first. CMake and Gradle reuse incremental output. A project report records completed steps and artifacts. Diagnose with AI sends the build log and settings to the configured local model; it does not automatically execute model-generated commands.
 
 ### Android
 
-Select Android or Windows and Android. Select a trusted runtime with an existing Android Gradle wrapper, either at the project root or under android. In Settings > Android, use the installed SDK and a Gradle-compatible JDK, typically 17 or 21. If missing, Recomp Machine offers the official SDK command line tools and Temurin JDK 17 only when building Android or explicitly setting up Android. SDK license review is interactive. The setup button also installs platform tools for ADB. The build uses the runtime's Gradle configuration and assembleDebug. Gradle can provision configured SDK/NDK packages after licenses have been accepted. The runtime must already include or generate its native game code and Android host. Use upstream-specific preparation steps when required.
+Select Android or Windows and Android. For platforms other than PS2, select a trusted runtime with an existing Android Gradle wrapper, either at the project root or under android. In Settings > Android, use the installed SDK and a Gradle-compatible JDK, typically 17 or 21. If missing, Recomp Machine offers the official SDK command line tools and Temurin JDK 17 only when building Android or explicitly setting up Android. SDK license review is interactive. The setup button also installs platform tools for ADB. The build uses the runtime's Gradle configuration and assembleDebug. Gradle can provision configured SDK/NDK packages after licenses have been accepted. The runtime must already include or generate its native game code and Android host. Use upstream-specific preparation steps when required.
 
 The APK is checked for archive integrity, an ARM64 ELF library and a valid signature using apksigner before being copied to artifacts/android. Install Android installs a selected APK over ADB. Play Windows opens the native runtime. Debug APKs use the runtime's debug signing setup; production signing remains the runtime project's responsibility. A runtime with split APKs may require its own installation command. This workflow does not automatically port unsupported games or construct missing Android runtimes.
 
@@ -94,7 +94,7 @@ Checksums detect corruption or mismatches; they are not independent publisher si
 - Local OpenAI-compatible model discovery and chat-completions API; optional in-memory token; no cloud fallback. Only loopback endpoints are accepted. Local server model selection still determines where inference actually runs.
 - Real headless Ghidra import and per-function C-like export. GBA recognition is experimental: raw ROMs need correct code/data boundaries, entry points, memory mapping and ARM/Thumb analysis; not all functions may be detected. No console-specific asset extractors or complete runtimes are bundled.
 - Project persistence, independent analysis runs, source files, compiler output, manual review and explicit command execution.
-- Generic user-configured external recompiler support through argument arrays. No dedicated N64Recomp/GBARecomp adapters yet; you must supply a valid config and toolchain. No claim that an arbitrary game is portable yet.
+- Generic user-configured external recompiler support through argument arrays. See the supported adapters above. No claim that an arbitrary game is portable yet.
 - Ghidra output is not automatically compilable original source. AI output can be incorrect. Build success does not establish behavioral equivalence.
 - No unattended AI shell access, automatic source overwrites or unlimited repair loops. Work happens on the PC. API calls have configurable output and timeout limits; tool runs have a 30-minute limit. The GUI remains responsive during work.
 - Portable EXE build and GUI release management are implemented; Windows end-to-end validation and the first published executable are still pending. Source launcher and release builds require Python; packaged users do not. No CI runs are configured.
@@ -121,7 +121,21 @@ Start Recomp Machine.cmd displays startup stages before the GUI appears. Source 
 
 Open Output report from the project page or status bar at any time, including while a task is running. Analysis, reconstruction and native builds open it on completion or failure. The report includes the current operation, task history, detected platform, build targets, managed tool versions, game identity, build metadata, analysis timings and grouped errors, compiler failure examples and bounded log excerpts. Select the observed result, add notes, then copy or save the text. Collection runs in the background, does not execute external tools, and does not send anything automatically. ROM contents, BIOS files, source files and API tokens are not intentionally included. Common credentials and local paths are redacted where possible; review all text before sharing.
 
-## Experimental PlayStation 2 to Android
+## Experimental PS2 builds for Windows and Android
+
+1. Open your PS2 ISO project. Leave the runtime fields empty and use Automatic.
+2. Choose Windows, Android or Windows and Android. Select **Start build**.
+3. For Windows, choose **Play Windows**. Keep the executable beside its game data directory. This initial Windows runner disables FFmpeg video decoding.
+4. For Android, install the signed APK from `artifacts/android`. Choose **Export PS2 game folder** on the PC and copy the folder that opens to your device. In the app choose **Import game folder**, select that folder, then **Play**. A combined build already has the same data in the Windows output folder.
+5. If the game stops, use **Share runtime report** on Android. On Windows check `.recomp-trap.txt` beside the EXE. A recorded address identifies the first executed unsupported instruction captured during that run.
+
+Output names use the input stem, for example `Yakuza Recomp.apk`. Rebuilding replaces the verified output. Additional APK variants get numbered suffixes. The original ISO stays unchanged. Allow enough space for extracted disc data on both devices.
+
+Automatic PS2 ISO analysis extracts the BOOT2 executable before starting Ghidra. Batch reconstruction checks the executable digest before reusing exports. The native build uses PS2Recomp directly. **PS2 instruction report** lists generated exception sites even on cached builds. Static sites can include unreachable code. Existing matching Ghidra exports may add context when a function entry matches an instruction address.
+
+Select a local Bionic model to enable build review. The model receives a bounded sample of generated source and diagnostics. For certain missing standard C++ declarations the build may retry once with a matching standard header, discarding failed edits. The model cannot inject executable code. Its proposed instruction implementations require review. Reconstructed C objects remain separate from the PS2 runtime.
+
+### Android packaging details
 
 Choose a PS2 ISO as the original game, select Android, leave runtime paths empty, and Start build. ISO inputs are treated as PS2 candidates and checked for SYSTEM.CNF and BOOT2. For a standalone PS2 ELF, explicitly choose PlayStation 2 - PS2Recomp in Build setup. The app uses the pinned upstream ran-j/PS2Recomp revision a25c97a4284aab547cbf6f50758238c8cf4ac827 and builds its analyzer and translator. It generates C++ for the game, links the upstream Android runner, and builds an ARM64 APK through Gradle 8.9. Existing exact-game function maps can be supplied as a TOML in Build setup. The fallback analyzer is experimental for stripped retail ELFs; it cannot guarantee correct function boundaries. ISO extraction uses Windows tar or bsdtar. APK output goes to artifacts/android. Install Android installs the APK, extracts and transfers the user's disc files into its app-specific directory, and launches the runtime. Standalone ELF inputs transfer only the ELF and may need additional game assets. No original disc image is embedded in the APK. PS2Recomp's graphics, VU, IOP, syscall and touch support are incomplete; successful APK packaging is not a gameplay pass. This is a new experimental integration, not a universal PS2 port builder. Actual Windows and Android builds are unverified.
 
@@ -133,4 +147,4 @@ PS2 Android packaging omits the upstream desktop-only CMakeSettings.json from th
 
 PS2 Android native staging now uses a short per-game cache directory and a 200-character CMake object path budget. The managed raylib build copies the original NDK native activity glue into its binary directory at CMake configuration time, preventing the SDK path from being reproduced in a deeply nested object filename. The existing generated PS2 sources and fetched dependencies are reused. Android native objects are rebuilt once in the new staging location. The fix does not modify NDK files or Windows registry settings.
 
-PS2 Android APKs now open a game-data launcher before starting the native runtime. For manual installation, mount the original ISO on the PC, copy its contents into a folder in Android shared storage, and choose Import game folder inside the installed app. The launcher checks the exact boot executable SHA-256 and imports disc data into app-specific storage. Select Play to launch the native process. Share runtime report exports the game process exit reason on Android 11 or newer and captured native runtime messages without ADB. This does not fix missing PS2 instruction support. Android device behavior remains untested.
+PS2 Android APKs now open a game-data launcher before starting the native runtime. Use Export PS2 game folder to prepare files directly from the ISO. The launcher checks the exact boot executable SHA-256 and imports disc data into app-specific storage. Select Play to launch the native process. Share runtime report exports the game process exit reason on Android 11 or newer and captured native runtime messages without ADB. This does not fix missing PS2 instruction support. Android device behavior remains untested.

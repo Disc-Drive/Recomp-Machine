@@ -48,9 +48,10 @@ class AndroidBuildTests(unittest.TestCase):
             with patch.object(a,"sdk_root",return_value=sdk),patch.object(a,"java_root",return_value=java), \
                  patch.object(a,"environment",return_value={}),patch.object(a,"signer_jar",return_value=jar), \
                  patch.object(a.core,"run_command",side_effect=command) as run:
-                rc,files=a.build(p,root,"","",threading.Event(),p/"log",lambda s:None)
+                rc,files=a.build(p,root,"","",threading.Event(),p/"log",lambda s:None,game="Yakuza.iso")
             self.assertEqual(rc,0)
             self.assertEqual(len(files),1)
+            self.assertEqual(Path(files[0]).name,"Yakuza Recomp.apk")
             self.assertEqual(a.check_apk(files[0]),1)
             self.assertEqual(run.call_count,2)
             self.assertIn("assembleDebug",run.call_args_list[0].args[0])
