@@ -1,4 +1,4 @@
-# Recomp Machine v0.9.1
+# Recomp Machine v0.9.2
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -134,6 +134,12 @@ Output names use the input stem, for example `Yakuza Recomp.apk`. Rebuilding rep
 Automatic PS2 ISO analysis extracts the BOOT2 executable before starting Ghidra. Batch reconstruction checks the executable digest before reusing exports. The native build uses PS2Recomp directly. **PS2 instruction report** lists generated exception sites even on cached builds. Static sites can include unreachable code. Existing matching Ghidra exports may add context when a function entry matches an instruction address.
 
 Select a local Bionic model to enable build review. The model receives a bounded sample of generated source and diagnostics. For certain missing standard C++ declarations the build may retry once with a matching standard header, discarding failed edits. The model cannot inject executable code. Its proposed instruction implementations require review. Reconstructed C objects remain separate from the PS2 runtime.
+
+### PS2 code loaded during gameplay
+
+Version 0.9.2 adds an experimental CPU interpreter for missing scheduler targets inside the ELF memory ranges, including areas populated after startup. Compiled functions keep priority. The interpreter executes small groups of integer, memory and branch instructions, including branch delay slots, then returns to the scheduler. It reads live guest memory so a game can reuse the same address for different code.
+
+An initial missing-target diagnostic can still appear when a compiled function calls into dynamic code. Look for `[PS2 overlay] executing` and subsequent progress in the runtime report. Unsupported instructions stop execution and record the address and instruction word. The interpreter has partial instruction coverage and does not implement full floating-point, vector or multimedia processing. Rebuild existing games to include this runtime change.
 
 ### Android packaging details
 

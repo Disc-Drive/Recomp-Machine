@@ -13,6 +13,7 @@ import dependencies
 import managed_process
 import android_build
 import ps2_host
+import ps2_overlay
 import ps2_review
 import ps2_windows
 import ps2_packaging
@@ -250,7 +251,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
     if git_text(root,"rev-parse","HEAD")!=REVISION:
         raise ValueError("Unexpected PS2Recomp revision")
     tracked=git_text(root,"diff","--name-only","HEAD").splitlines()
-    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE,ps2_packaging.DESKTOP_SETTINGS,ps2_launcher.MANIFEST,ps2_launcher.MAIN_CPP}:
+    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE,ps2_packaging.DESKTOP_SETTINGS,ps2_launcher.MANIFEST,ps2_launcher.MAIN_CPP,ps2_overlay.SCHEDULER}:
         raise ValueError("Managed PS2Recomp checkout has unexpected local changes")
     original=git_text(root,"show","HEAD:"+ps2_host.HOST_CMAKE)
     patched=ps2_host.dependency_source(original)+"\n"
@@ -297,6 +298,12 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
     notify("Checking PS2 instruction coverage")
     coverage=ps2_review.review(project,installed,sha,options.get("review"),cancel,notify)
     if cancel.is_set():return CANCELLED,[],{}
+    notify("Preparing PS2 runtime for dynamically loaded code")
+    scheduler=root/ps2_overlay.SCHEDULER
+    source=git_text(root,"show","HEAD:"+ps2_overlay.SCHEDULER)
+    patched=ps2_overlay.patch(source,ps2_overlay.load_ranges(elf))+"\n"
+    if scheduler.read_text(encoding="utf-8")!=patched:
+        scheduler.write_text(patched,encoding="utf-8")
     configure_runner(root,package)
     def checked(build_target):
         return ps2_review.compile_with_retry(build_target,installed,log,options.get("review"),cancel,notify)
