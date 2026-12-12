@@ -11,6 +11,7 @@ import core
 import sys
 from release_panel import ReleasePanel
 import dependencies
+import appearance
 
 class App(tk.Tk):
     def __init__(self):
@@ -44,6 +45,7 @@ class App(tk.Tk):
         self.last_log = None
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
+        self.apply_appearance()
         self.after(100, self.poll)
         self.refresh_dependencies()
         if "--self-test" not in sys.argv and os.name == "nt":
@@ -99,6 +101,13 @@ class App(tk.Tk):
         self.btn(bar, "Open in Explorer", self.explore)
         ttk.Label(project, text="Original game files are not modified.", wraplength=800).pack(anchor="w", pady=14)
         ttk.Label(project, text="Select a game and create a project to get started.", wraplength=800).pack(anchor="w")
+        appearance_row = ttk.Frame(settings)
+        appearance_row.pack(fill="x", pady=(0, 8))
+        ttk.Label(appearance_row, text="Appearance", width=22).pack(side="left")
+        selector = ttk.Combobox(appearance_row, textvariable=self.vars["appearance"],
+                                state="readonly", values=("Light","Dark"), width=15)
+        selector.pack(side="left")
+        selector.bind("<<ComboboxSelected>>", self.change_appearance)
         self.field(settings, "Local API URL", self.vars["endpoint"])
         row = ttk.Frame(settings); row.pack(fill="x")
         self.btn(row, "Bionic / LM Studio :1234", lambda: self.vars["endpoint"].set("http://127.0.0.1:1234/v1"))
@@ -165,6 +174,15 @@ class App(tk.Tk):
         self.log.configure(state="disabled")
         self.release_panel = ReleasePanel(self, releases)
         ttk.Label(self, textvariable=self.status, padding=10).pack(fill="x")
+
+    def apply_appearance(self):
+        appearance.apply(self,self.style,self.vars["appearance"].get())
+
+    def change_appearance(self, event=None):
+        self.apply_appearance()
+        settings = core.load_settings()
+        settings["appearance"] = self.vars["appearance"].get()
+        self.guard(lambda: core.save_settings(settings))
 
     def guard(self, func):
         try:
@@ -309,7 +327,8 @@ class App(tk.Tk):
         self.guard(go)
 
     def check_ghidra(self):
-        self.guard(lambda: self.note("Ghidra launcher: " + core.find_ghidra(self.vars["ghidra"].get())))
+        path = self.vars["ghidra"].get()
+        self.task("Checking Ghidra", lambda: core.check_ghidra(path), self.note)
 
     def analyze(self):
         def go():
@@ -321,11 +340,11 @@ class App(tk.Tk):
                 self.refresh()
                 self.note("Ghidra exit %d. Log: %s" % (rc, log))
                 self.note(core.tail(log))
-                if not (export / "summary.txt").is_file():
-                    messagebox.showwarning("No completed export", "Check Activity and Ghidra log.")
+                if rc or not (export / "summary.txt").is_file():
+                    messagebox.showerror("Analysis failed", core.ghidra_error(log, rc) if rc else "Ghidra did not export functions. See Activity.")
                 else:
                     self.note((export / "summary.txt").read_text(encoding="utf-8"))
-            self.task("Analyzing game. Log: " + str(log), lambda: core.run_command(args, p, log), done)
+            self.task("Analyzing game. Log: " + str(log), lambda: core.run_ghidra(args, p, log), done)
         self.guard(go)
 
     def refresh(self):
@@ -403,6 +422,10 @@ if __name__ == "__main__":
         test_app = App()
         test_app.withdraw()
         test_app.update_idletasks()
+        for mode in ("Dark","Light"):
+            test_app.vars["appearance"].set(mode)
+            test_app.apply_appearance()
+            test_app.update_idletasks()
         if len(test_app.tabs.tabs()) != 6:
             raise SystemExit(3)
         test_app.destroy()

@@ -1,12 +1,14 @@
-# Recomp Machine v0.3.1
+# Recomp Machine v0.4.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
+
+Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes apply immediately and are saved automatically. Native Windows dialogs may follow the system appearance.
 
 ## Automatic dependency setup (Windows 11 x64)
 
 The first local EXE build now downloads and configures required tools automatically before packaging. If you already have an EXE or start the app from source, first launch offers to install any missing managed tools. You can also use **Local AI & tools → Download missing tools** and **Verify tools**. Downloads go directly to official upstream servers, with SHA-256 verification before extraction. They are cached under %LOCALAPPDATA%/RecompMachine/tools, not embedded in the EXE or stored in this GitHub repository. No administrator elevation is needed. This requires internet access and several GB of disk space initially; installed tools are reused on subsequent app updates. A failed download can be retried without redownloading completed components.
 
-Managed tools: Ghidra 12.1.4 with Temurin JDK 21, LLVM-MinGW (Clang, linker, Windows headers/libraries), CMake, Ninja, GitHub CLI and MinGit. The Ghidra/JDK pairing is fixed; other tools resolve a stable upstream release at install time. The installer refuses packages lacking an upstream digest. Ghidra is configured automatically, and tool paths are applied only to Recomp Machine and its subprocesses. A manually selected Ghidra folder is still supported. CMake uses Ninja and Clang by default.
+Managed tools: Ghidra 12.2 with Temurin JDK 25, LLVM-MinGW (Clang, linker, Windows headers/libraries), CMake, Ninja, GitHub CLI and MinGit. Existing compatible JDKs are reused. The managed Ghidra/JDK pairing is fixed; other tools resolve a stable upstream release at install time. The installer refuses packages lacking an upstream digest. Ghidra is configured automatically, and tool paths are applied only to Recomp Machine and its subprocesses. A manually selected Ghidra folder is still supported. CMake uses Ninja and Clang by default.
 
 The local model server remains your existing Bionic installation; the application does not download models or configure cloud AI. Python is embedded in the packaged EXE. For admin-side EXE building only, use **Updates / Admin → Install build Python** (Windows Package Manager) if Python is missing. The initial EXE build launcher offers to install Python 3.13 via Windows Package Manager if a suitable Python is missing; if winget is unavailable, Python must be installed manually. GitHub login is still required for the private repository. A developer may bypass tool setup using `py -3 build_windows.py --skip-tool-setup`, but normal builds include it.
 

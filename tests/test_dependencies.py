@@ -31,6 +31,20 @@ class DependencyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):d.safe_extract(archive,dest)
             self.assertFalse((root/"escape.exe").exists())
 
+    def test_jdk_version(self):
+        import os
+        with tempfile.TemporaryDirectory() as t:
+            home=Path(t)
+            (home/"bin").mkdir()
+            for name in ("java","javac"):
+                (home/"bin"/(name+".exe" if os.name=="nt" else name)).touch()
+            (home/"release").write_text('JAVA_VERSION="25.0.5.1"\n')
+            self.assertEqual(d.java_major(home),25)
+            with patch.object(d,"BASE",home/"cache"), patch.dict(os.environ,{"JAVA_HOME":str(home)}):
+                self.assertEqual(d.find_java(25),home.resolve())
+            (home/"release").write_text('JAVA_VERSION="21.0.1"\n')
+            self.assertEqual(d.java_major(home),21)
+
     def test_extract_and_cache(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t); dest=root/"ghidra-test";dest.mkdir()
@@ -38,7 +52,7 @@ class DependencyTests(unittest.TestCase):
             with zipfile.ZipFile(archive,"w") as z:z.writestr("support/analyzeHeadless.bat","echo test")
             d.safe_extract(archive,dest)
             with patch.object(d,"BASE",root):
-                (root/"ghidra.json").write_text(json.dumps({"folder":dest.name}))
+                (root/"ghidra.json").write_text(json.dumps({"folder":dest.name,"version":"Ghidra_12.2_build"}))
                 self.assertEqual(d.ghidra_root(),str(dest))
                 self.assertEqual(d.location("ghidra"),dest/"support/analyzeHeadless.bat")
 

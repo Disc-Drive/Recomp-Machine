@@ -10,12 +10,14 @@ import urllib.error
 import urllib.parse
 import uuid
 import sys
+import tempfile
+import re
 import dependencies
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
-            "ghidra": "", "max_tokens": 2048, "timeout": 300}
+            "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light"}
 ROOT = Path(__file__).resolve().parent
 
 def load_settings():
@@ -125,6 +127,58 @@ def find_ghidra(path):
         return found
     raise ValueError("Select the Ghidra installation folder or its support/" + name)
 
+def ghidra_java_min(launcher):
+    props = Path(launcher).parent.parent / "Ghidra" / "application.properties"
+    if props.is_file():
+        text = props.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"(?m)^application\.java\.min\s*=\s*(\d+)", text)
+        if m:
+            return int(m.group(1))
+        m = re.search(r"(?m)^application\.version\s*=\s*(\d+)\.(\d+)", text)
+        if m:
+            return 25 if tuple(map(int,m.groups())) >= (12,2) else 21
+    return 25
+
+def ghidra_environment(launcher):
+    minimum = ghidra_java_min(launcher)
+    home = dependencies.find_java(minimum)
+    if not home:
+        raise RuntimeError("Ghidra requires JDK " + str(minimum) + " or newer. Install missing tools.")
+    env = dependencies.environment()
+    env["JAVA_HOME"] = str(home)
+    env["PATH"] = str(home / "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
+def ghidra_error(log, rc):
+    text = tail(log, 32000)
+    lower = text.lower()
+    if ("java" in lower and ("could not be found" in lower or "no supported" in lower or "jdk" in lower and "not found" in lower)):
+        return "Ghidra could not find a compatible JDK."
+    for line in reversed(text.splitlines()):
+        if re.match(r"^\s*(ERROR|FATAL)\b", line):
+            return line.strip()[:350]
+    return "Ghidra failed. Exit code: " + str(rc)
+
+def check_ghidra(path):
+    exe = find_ghidra(path)
+    env = ghidra_environment(exe)
+    # Import a tiny temporary raw x86 binary to verify actual headless startup.
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    log = APP_DIR / "ghidra-check.log"
+    with tempfile.TemporaryDirectory(prefix="ghidra-check-") as directory:
+        p = Path(directory)
+        sample = p / "test.bin"
+        sample.write_bytes(b"\xc3")
+        rc = run_command([exe,str(p),"check","-import",str(sample),"-loader","BinaryLoader",
+                          "-processor","x86:LE:32:default","-noanalysis","-deleteProject"],
+                         p,log,timeout=180,env_override=env)
+    if rc:
+        raise RuntimeError(ghidra_error(log,rc) + "\nLog: " + str(log))
+    return "Ghidra ready"
+
+def run_ghidra(args, cwd, log):
+    return run_command(args,cwd,log,env_override=ghidra_environment(args[0]))
+
 def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
     p = Path(project)
     b = Path(binary).resolve()
@@ -147,7 +201,7 @@ def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
         args += ["-loader", "BinaryLoader", "-loader-baseAddr", base, "-processor", processor.strip()]
     return args, export
 
-def run_command(args, cwd, log, timeout=1800):
+def run_command(args, cwd, log, timeout=1800, env_override=None):
     if not args or any(not isinstance(a, str) or not a for a in args):
         raise ValueError("Command must be a nonempty JSON array of nonempty strings.")
     args = list(args)
@@ -167,7 +221,7 @@ def run_command(args, cwd, log, timeout=1800):
         f.write("Command: " + repr(args) + "\n\n")
         f.flush()
         kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        env = dependencies.environment()
+        env = dependencies.environment() if env_override is None else dict(env_override)
         if os.name == "nt" and getattr(sys, "frozen", False):
             import ctypes
             ctypes.windll.kernel32.SetDllDirectoryW(None)

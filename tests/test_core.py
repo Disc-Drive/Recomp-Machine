@@ -55,6 +55,20 @@ class CoreTests(unittest.TestCase):
     def test_code_fence(self):
         self.assertEqual(core.code_only("\x60\x60\x60c\nint x;\n\x60\x60\x60"),"int x;\n")
 
+    def test_ghidra_java_min_and_error(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t)
+            (root/"Ghidra").mkdir()
+            props=root/"Ghidra"/"application.properties"
+            props.write_text("application.version=12.2\napplication.java.min=25\n")
+            launcher=root/"support"/"analyzeHeadless.bat"
+            self.assertEqual(core.ghidra_java_min(launcher),25)
+            props.write_text("application.version=12.1.4\napplication.java.min=21\n")
+            self.assertEqual(core.ghidra_java_min(launcher),21)
+            log=root/"ghidra.log"
+            log.write_text("ERROR: The java command could not be found in your PATH or with JAVA_HOME.\n")
+            self.assertEqual(core.ghidra_error(log,1),"Ghidra could not find a compatible JDK.")
+
     def test_run_command(self):
         import sys
         with tempfile.TemporaryDirectory() as d:
