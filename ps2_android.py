@@ -310,7 +310,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify,window
                          "validation":"Gameplay unverified"}
     notify("Preparing Android runtime configuration")
     ps2_packaging.remove_desktop_settings(root)
-    ps2_launcher.write(root,lambda name:git_text(root,"show","HEAD:"+name),elf.name,sha,binary.suffix.lower()==".iso",android_build.game_title(binary))
+    ps2_launcher.write(root,lambda name:git_text(root,"show","HEAD:"+name),elf.name,binary.suffix.lower()==".iso",android_build.game_title(binary))
     # Fetch the existing Android dependencies outside CMake so the SDK's
     # older CMake does not launch nested Ninja dependency builds on Windows.
     android_sources=cache/"a4"

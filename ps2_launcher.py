@@ -1,5 +1,6 @@
 """Generate the Android startup and data-import UI for a PS2 build."""
 import re
+import ps2_iso
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -68,7 +69,11 @@ def patch_main(source):
         """        const std::filesystem::path configuredPath = std::filesystem::path(PS2X_DEFAULT_BOOT_ELF);
 #if defined(__ANDROID__)
         if (const char *root = std::getenv("RECOMP_GAME_ROOT"))
+        {
+            if (const char *boot = std::getenv("RECOMP_BOOT_FILE"))
+                return std::filesystem::path(root) / boot;
             return std::filesystem::path(root) / configuredPath.filename();
+        }
 #endif""")
     return source
 
@@ -83,7 +88,11 @@ public final class GameActivity extends NativeActivity {
         File root = getExternalFilesDir(null);
         if (root == null) throw new IllegalStateException("Game storage is unavailable");
         new File(root,".recomp-trap.txt").delete();
-        try { Os.setenv("RECOMP_GAME_ROOT", root.getAbsolutePath(), true); }
+        try {
+            Os.setenv("RECOMP_GAME_ROOT", root.getAbsolutePath(), true);
+            String boot=getIntent().getStringExtra("boot");
+            if(boot!=null) Os.setenv("RECOMP_BOOT_FILE",boot,true);
+        }
         catch (Exception e) { throw new IllegalStateException("Cannot configure game storage", e); }
         super.onCreate(state);
     }
@@ -99,6 +108,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.view.View;
@@ -109,18 +119,16 @@ import android.widget.TextView;
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Locale;
 
 public final class LauncherActivity extends Activity {
     private static final String BOOT = "__BOOT__";
-    private static final String SHA = "__SHA__";
     private static final boolean DISC = __DISC__;
-    private static final int PICK = 31;
+    private static final int PICK = 31, PICK_ISO = 32;
     private File root;
     private TextView status;
-    private Button play, choose, report;
+    private Button play, choose, report, iso;
     private boolean busy;
     private long copied;
     private int files;
@@ -140,9 +148,17 @@ public final class LauncherActivity extends Activity {
         heading.setText(getApplicationInfo().loadLabel(getPackageManager())); heading.setTextSize(26);
         panel.addView(heading);
         TextView detail = new TextView(this);
-        detail.setText("Import the original game folder, then play.\nExpected executable: " + BOOT);
+        detail.setText(DISC ? "Choose the original PS2 ISO or an extracted game folder." :
+            "Import the folder containing "+BOOT);
         panel.addView(detail);
         status = new TextView(this); status.setTextSize(16); panel.addView(status);
+        if(DISC) iso = button(panel,"Import ISO",v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i,PICK_ISO);
+        });
         choose = button(panel,"Import game folder",v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -158,21 +174,23 @@ public final class LauncherActivity extends Activity {
     }
     private void refresh() {
         if (busy) return;
-        boolean ready = root != null && new File(root,BOOT).isFile() &&
+        boolean ready = root != null && new File(root,selectedBoot()).isFile() &&
             !new File(root,".recomp-incomplete").exists();
         status.setText(ready ? "Game files found. Select Play." :
-            "Game files are missing. Copy the contents of your original disc into a folder, then import that folder.");
+            DISC ? "Select Import ISO to get started." : "Select Import game folder to get started.");
+        status.setKeepScreenOn(false);
+        if(iso!=null) iso.setEnabled(root!=null);
         choose.setEnabled(root != null); play.setEnabled(ready); report.setEnabled(true);
     }
     @Override protected void onResume() { super.onResume(); if (status != null) refresh(); }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if (request!=PICK || result!=RESULT_OK || data==null || data.getData()==null || busy) return;
+        if ((request!=PICK && !(DISC && request==PICK_ISO)) || result!=RESULT_OK || data==null || data.getData()==null || busy) return;
         Uri tree=data.getData();
-        setBusy("Checking game folder");
+        setBusy(request==PICK_ISO ? "Checking ISO" : "Checking game folder");
         new Thread(() -> {
             try {
-                importTree(tree);
+                if(request==PICK_ISO) importIso(tree); else importTree(tree);
                 runOnUiThread(() -> { busy=false; refresh(); status.setText("Game data imported. Select Play."); });
             } catch (Exception e) {
                 runOnUiThread(() -> { busy=false; refresh(); status.setText("Import failed: "+e.getMessage()); });
@@ -180,18 +198,9 @@ public final class LauncherActivity extends Activity {
         },"ps2-import").start();
     }
     private void setBusy(String message) {
+        status.setKeepScreenOn(true);
+        if(iso!=null) iso.setEnabled(false);
         busy=true; choose.setEnabled(false); play.setEnabled(false); report.setEnabled(false); status.setText(message);
-    }
-    private static String digest(InputStream in) throws Exception {
-        MessageDigest md=MessageDigest.getInstance("SHA-256");
-        byte[] b=new byte[65536]; int n;
-        try (InputStream src=in) {
-            if(src==null) throw new IOException("Cannot read executable");
-            while((n=src.read(b))!=-1) md.update(b,0,n);
-        }
-        StringBuilder hex=new StringBuilder();
-        for(byte value:md.digest()) hex.append(String.format(Locale.ROOT,"%02x",value & 255));
-        return hex.toString();
     }
     private static String clean(String name) throws IOException {
         if(name==null) throw new IOException("Missing file name");
@@ -213,38 +222,34 @@ public final class LauncherActivity extends Activity {
         if(in==null) throw new IOException("Cannot read game file");
         return in;
     }
+    private void importIso(Uri uri) throws Exception {
+        if(root==null) throw new IOException("Game storage is unavailable");
+        ParcelFileDescriptor descriptor=getContentResolver().openFileDescriptor(uri,"r");
+        if(descriptor==null) throw new IOException("Cannot open ISO");
+        try(ParcelFileDescriptor.AutoCloseInputStream stream=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
+            stageImport(staging -> {
+                Ps2Iso image=new Ps2Iso(stream.getChannel(),staging);
+                image.extract(
+                    (done,total) -> runOnUiThread(() -> status.setText("Importing ISO "+done/1048576+" of "+total/1048576+" MB")));
+            });
+        }
+    }
     private void importTree(Uri tree) throws Exception {
         if(root==null) throw new IOException("Game storage is unavailable");
         String top=DocumentsContract.getTreeDocumentId(tree);
-        String bootId=null;
-        boolean cnf=false;
-        try(Cursor c=children(tree,top)) {
-            while(c.moveToNext()) {
-                String name=clean(c.getString(1));
-                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) continue;
-                if(name.equalsIgnoreCase(BOOT)) {
-                    if(bootId!=null) throw new IOException("Multiple boot executables");
-                    bootId=c.getString(0);
-                }
-                if(name.equalsIgnoreCase("SYSTEM.CNF")) cnf=true;
-            }
-        }
-        if(bootId==null || (DISC && !cnf))
-            throw new IOException("Select the disc contents folder containing "+BOOT+(DISC?" and SYSTEM.CNF":""));
-        if(!SHA.equals(digest(open(tree,bootId)))) throw new IOException("Game executable does not match this APK");
+        stageImport(staging -> copyTree(tree,top,staging,0));
+    }
+    private interface Importer { void copy(File staging) throws Exception; }
+    private void stageImport(Importer importer) throws Exception {
         File staging=new File(root,".recomp-import");
         deleteTree(staging);
         if(!staging.mkdir()) throw new IOException("Cannot prepare game storage");
         File incomplete=new File(root,".recomp-incomplete");
-        if(!incomplete.exists() && !incomplete.createNewFile()) throw new IOException("Cannot mark import");
         copied=0; files=0;
         try {
-            copyTree(tree,top,staging,0);
-            File boot=new File(staging,BOOT);
-            if(!boot.isFile() || !SHA.equals(digest(new FileInputStream(boot))))
-                throw new IOException("Imported executable failed verification");
-            // Move the verified game files into the runtime directory.
+            importer.copy(staging);
             // The incomplete marker prevents Play until the transfer is complete.
+            if(!incomplete.exists() && !incomplete.createNewFile()) throw new IOException("Cannot mark import");
             merge(staging,root);
             if(!incomplete.delete()) throw new IOException("Cannot finish import");
         } finally {
@@ -257,7 +262,8 @@ public final class LauncherActivity extends Activity {
         try(Cursor c=children(tree,id)) {
             while(c.moveToNext()) {
                 String child=c.getString(0), name=clean(c.getString(1));
-                if(depth==0 && name.equalsIgnoreCase(BOOT)) name=BOOT;
+                if(depth==0 && name.equalsIgnoreCase("SYSTEM.CNF")) name="SYSTEM.CNF";
+                if(!DISC && depth==0 && name.equalsIgnoreCase(BOOT)) name=BOOT;
                 if(!names.add(name.toUpperCase(Locale.ROOT))) throw new IOException("Duplicate disc file name");
                 File out=new File(dest,name);
                 if(DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
@@ -302,26 +308,21 @@ public final class LauncherActivity extends Activity {
     }
     private void launch() {
         if(busy || root==null) return;
-        setBusy("Checking game executable");
-        new Thread(() -> {
-            try {
-                if(new File(root,".recomp-incomplete").exists() ||
-                    !SHA.equals(digest(new FileInputStream(new File(root,BOOT)))))
-                    throw new IOException("Import the matching game folder first");
-                runOnUiThread(() -> {
-                    busy=false; refresh();
-                    startActivity(new Intent(this,GameActivity.class));
-                });
-            } catch(Exception e) {
-                runOnUiThread(() -> { busy=false; refresh(); status.setText("Cannot start game: "+e.getMessage()); });
-            }
-        },"ps2-boot-check").start();
+        String boot=selectedBoot();
+        if(new File(root,".recomp-incomplete").exists() || !new File(root,boot).isFile()) {
+            status.setText("Game executable missing");
+            return;
+        }
+        startActivity(new Intent(this,GameActivity.class).putExtra("boot",boot));
+    }
+    private String selectedBoot() {
+        return DISC && root!=null ? Ps2Iso.bootName(root,BOOT) : BOOT;
     }
     private void shareReport() {
         StringBuilder out=new StringBuilder("RECOMP MACHINE ANDROID REPORT\n");
-        out.append("Package: ").append(getPackageName()).append("\nBoot: ").append(BOOT)
+        out.append("Package: ").append(getPackageName()).append("\nBoot: ").append(selectedBoot())
             .append("\nAndroid: ").append(Build.VERSION.RELEASE).append("\nDevice: ").append(Build.MODEL)
-            .append("\nBoot present: ").append(root!=null && new File(root,BOOT).isFile()).append("\n");
+            .append("\nBoot present: ").append(root!=null && new File(root,selectedBoot()).isFile()).append("\n");
         if(Build.VERSION.SDK_INT>=30) {
             try {
                 ActivityManager am=getSystemService(ActivityManager.class);
@@ -364,18 +365,19 @@ public final class LauncherActivity extends Activity {
 }
 '''
 
-def java_source(boot,sha,disc):
-    if not re.fullmatch(r"[A-Z0-9_.-]{1,64}",boot) or not re.fullmatch(r"[0-9a-f]{64}",sha):
+def java_source(boot,disc):
+    if not re.fullmatch(r"[A-Z0-9_.-]{1,64}",boot):
         raise ValueError("Invalid Android boot identity")
-    return LAUNCHER_JAVA.replace("__BOOT__",boot).replace("__SHA__",sha).replace("__DISC__","true" if disc else "false")
+    return LAUNCHER_JAVA.replace("__BOOT__",boot).replace("__DISC__","true" if disc else "false")
 
-def write(root,read_original,boot,sha,disc,title=None):
+def write(root,read_original,boot,disc,title=None):
     root=Path(root)
     files={
         MANIFEST:patch_manifest(read_original(MANIFEST),title),
         MAIN_CPP:patch_main(read_original(MAIN_CPP))+"\n",
-        JAVA_DIR+"/LauncherActivity.java":java_source(boot,sha,disc),
+        JAVA_DIR+"/LauncherActivity.java":java_source(boot,disc),
         JAVA_DIR+"/GameActivity.java":GAME_JAVA,
+        JAVA_DIR+"/Ps2Iso.java":ps2_iso.SOURCE,
     }
     for name,contents in files.items():
         path=root/name

@@ -1,4 +1,4 @@
-# Recomp Machine v0.9.0
+# Recomp Machine v0.9.1
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -126,7 +126,7 @@ Open Output report from the project page or status bar at any time, including wh
 1. Open your PS2 ISO project. Leave the runtime fields empty and use Automatic.
 2. Choose Windows, Android or Windows and Android. Select **Start build**.
 3. For Windows, choose **Play Windows**. Keep the executable beside its game data directory. This initial Windows runner disables FFmpeg video decoding.
-4. For Android, install the signed APK from `artifacts/android`. Choose **Export PS2 game folder** on the PC and copy the folder that opens to your device. In the app choose **Import game folder**, select that folder, then **Play**. A combined build already has the same data in the Windows output folder.
+4. For Android, install the signed APK from `artifacts/android`. Open the rebuilt APK, tap **Import ISO**, choose your original PS2 ISO on the device, then tap **Play** after import. Keep the app open while it extracts the game files. Allow extra free space roughly the size of the game. The APK imports the selected disc without matching its game ID or hash. Play reads BOOT2 from SYSTEM.CNF. The compiled game code remains specific to the build input. Only local, seekable ISO9660 images with 2048-byte sectors are supported. For an extracted disc, use **Import game folder**.
 5. If the game stops, use **Share runtime report** on Android. On Windows check `.recomp-trap.txt` beside the EXE. A recorded address identifies the first executed unsupported instruction captured during that run.
 
 Output names use the input stem, for example `Yakuza Recomp.apk`. Rebuilding replaces the verified output. Additional APK variants get numbered suffixes. The original ISO stays unchanged. Allow enough space for extracted disc data on both devices.
@@ -147,4 +147,4 @@ PS2 Android packaging omits the upstream desktop-only CMakeSettings.json from th
 
 PS2 Android native staging now uses a short per-game cache directory and a 200-character CMake object path budget. The managed raylib build copies the original NDK native activity glue into its binary directory at CMake configuration time, preventing the SDK path from being reproduced in a deeply nested object filename. The existing generated PS2 sources and fetched dependencies are reused. Android native objects are rebuilt once in the new staging location. The fix does not modify NDK files or Windows registry settings.
 
-PS2 Android APKs now open a game-data launcher before starting the native runtime. Use Export PS2 game folder to prepare files directly from the ISO. The launcher checks the exact boot executable SHA-256 and imports disc data into app-specific storage. Select Play to launch the native process. Share runtime report exports the game process exit reason on Android 11 or newer and captured native runtime messages without ADB. This does not fix missing PS2 instruction support. Android device behavior remains untested.
+PS2 Android APKs now open a game-data launcher before starting the native runtime. The APK can import the original ISO directly. Export PS2 game folder remains available as a fallback. The launcher imports disc data into app-specific storage. Select Play to launch the native process. Share runtime report exports the game process exit reason on Android 11 or newer and captured native runtime messages without ADB. This does not fix missing PS2 instruction support. Android device behavior remains untested.

@@ -14,12 +14,17 @@ class LauncherTests(unittest.TestCase):
         self.assertIsNone(native.find("intent-filter"))
         self.assertIsNotNone(launcher.find("intent-filter"))
     def test_generated_java_identity(self):
-        s=p.java_source("SLUS_213.48","a"*64,True)
+        s=p.java_source("SLUS_213.48",True)
         self.assertIn('"SLUS_213.48"',s)
-        self.assertIn('"'+("a"*64)+'"',s)
+        self.assertNotIn("MessageDigest",s)
+        self.assertNotIn("SHA",s)
+        self.assertIn("Intent.ACTION_OPEN_DOCUMENT);",s)
+        self.assertIn('i.setType("*/*")',s)
+        self.assertIn("Ps2Iso.bootName",s)
+        self.assertIn("RECOMP_BOOT_FILE",p.GAME_JAVA)
         self.assertIn("boolean DISC = true",s)
         self.assertNotIn("__BOOT__",s)
-        with self.assertRaises(ValueError): p.java_source("../game","a"*64,True)
+        with self.assertRaises(ValueError): p.java_source("../game",True)
     def test_native_logging_patch(self):
         old='''        g_logcatThread = std::thread([]()
                                          {
