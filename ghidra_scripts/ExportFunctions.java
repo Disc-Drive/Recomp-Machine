@@ -19,20 +19,25 @@ public class ExportFunctions extends GhidraScript {
         try {
             if (!decomp.openProgram(currentProgram)) throw new IllegalStateException("Cannot open program");
             FunctionIterator it = currentProgram.getFunctionManager().getFunctions(true);
+            println("Export progress: 0 exported, 0 failed");
             while (it.hasNext() && !monitor.isCancelled()) {
                 Function f = it.next();
                 DecompileResults r = decomp.decompileFunction(f, 30, monitor);
                 if (!r.decompileCompleted() || r.getDecompiledFunction() == null) {
                     failed++;
-                    continue;
+                } else {
+                    String address = f.getEntryPoint().toString().replaceAll("[^A-Za-z0-9_-]", "_");
+                    String name = f.getName().replaceAll("[^A-Za-z0-9_-]", "_");
+                    if (name.length() > 80) name = name.substring(0, 80);
+                    String content = "// " + f.getEntryPoint() + " " + f.getName() + "\n" + r.getDecompiledFunction().getC();
+                    Files.write(out.resolve(address + "_" + name + ".c"), content.getBytes(StandardCharsets.UTF_8));
+                    count++;
                 }
-                String address = f.getEntryPoint().toString().replaceAll("[^A-Za-z0-9_-]", "_");
-                String name = f.getName().replaceAll("[^A-Za-z0-9_-]", "_");
-                if (name.length() > 80) name = name.substring(0, 80);
-                String content = "// " + f.getEntryPoint() + " " + f.getName() + "\n" + r.getDecompiledFunction().getC();
-                Files.write(out.resolve(address + "_" + name + ".c"), content.getBytes(StandardCharsets.UTF_8));
-                count++;
+                if ((count + failed) % 25 == 0) {
+                    println("Export progress: " + count + " exported, " + failed + " failed");
+                }
             }
+            println("Export progress: " + count + " exported, " + failed + " failed");
         } finally { decomp.dispose(); }
         Files.write(out.resolve("summary.txt"), ("Exported: " + count + "\nFailed: " + failed + "\nCancelled: " + monitor.isCancelled()).getBytes(StandardCharsets.UTF_8));
         println("RecompMachine exported " + count + " functions; failed " + failed);

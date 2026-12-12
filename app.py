@@ -12,6 +12,7 @@ import sys
 from release_panel import ReleasePanel
 import dependencies
 import appearance
+from live_log import LiveLog
 
 class App(tk.Tk):
     def __init__(self):
@@ -43,6 +44,8 @@ class App(tk.Tk):
         self.project = None
         self.files = []
         self.last_log = None
+        self.analysis_reader = None
+        self.analysis_status = tk.StringVar(value="Ready")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
         self.apply_appearance()
@@ -139,7 +142,13 @@ class App(tk.Tk):
         self.btn(row, "Refresh functions", self.refresh)
         self.field(analysis, "Custom processor ID", self.processor)
         self.field(analysis, "Hex base address", self.base)
-        panes = ttk.Panedwindow(analysis, orient="horizontal"); panes.pack(fill="both", expand=True)
+        workbench = ttk.Panedwindow(analysis, orient="vertical")
+        workbench.pack(fill="both", expand=True)
+        upper = ttk.Frame(workbench)
+        lower = ttk.Frame(workbench)
+        workbench.add(upper, weight=3)
+        workbench.add(lower, weight=1)
+        panes = ttk.Panedwindow(upper, orient="horizontal"); panes.pack(fill="both", expand=True)
         left, middle, right = [ttk.Frame(panes) for _ in range(3)]
         for p, weight in ((left, 1), (middle, 3), (right, 3)): panes.add(p, weight=weight)
         ttk.Label(left, text="Exported functions").pack(anchor="w")
@@ -155,6 +164,14 @@ class App(tk.Tk):
         row = ttk.Frame(analysis); row.pack(fill="x")
         self.btn(row, "Ask local AI", self.ask)
         self.btn(row, "Save new source file", self.save_code)
+        log_header = ttk.Frame(lower)
+        log_header.pack(fill="x")
+        ttk.Label(log_header, text="Analysis log").pack(side="left")
+        ttk.Label(log_header, textvariable=self.analysis_status).pack(side="left", padx=12)
+        self.btn(log_header, "Open full log", self.open_analysis_log)
+        self.analysis_log = ScrolledText(lower, height=6, wrap="none", font=("Consolas", 9), undo=False)
+        self.analysis_log.pack(fill="both", expand=True, pady=(2, 4))
+        self.analysis_log.configure(state="disabled")
         ttk.Label(build, text="Build source code or run a recompiler.").pack(anchor="w")
         ttk.Label(build, text="Enter build arguments as a JSON array.", wraplength=850).pack(anchor="w", pady=5)
         self.field(build, "Build arguments", self.command)
@@ -207,7 +224,38 @@ class App(tk.Tk):
                 self.events.put((done, None, str(e)))
         threading.Thread(target=worker, daemon=True).start()
 
+    def poll_analysis_log(self):
+        reader = self.analysis_reader
+        if not reader or reader.drained:
+            return
+        text = reader.read()
+        if text:
+            widget = self.analysis_log
+            follow = widget.yview()[1] >= 0.99
+            widget.configure(state="normal")
+            widget.insert("end", text)
+            lines = int(widget.index("end-1c").split(".")[0])
+            if lines > 3000:
+                widget.delete("1.0", str(lines - 3000 + 1) + ".0")
+            widget.configure(state="disabled")
+            if follow:
+                widget.see("end")
+        if reader.progress and not reader.finished:
+            exported, failed = reader.progress
+            self.analysis_status.set("Exported: %d | Failed: %d" % (exported, failed))
+
+    def open_analysis_log(self):
+        def go():
+            if not self.analysis_reader or not self.analysis_reader.path.is_file():
+                raise ValueError("No analysis log available.")
+            os.startfile(str(self.analysis_reader.path))
+        self.guard(go)
+
     def poll(self):
+        try:
+            self.poll_analysis_log()
+        except OSError:
+            pass
         last = None
         try:
             while True:
@@ -222,6 +270,9 @@ class App(tk.Tk):
             self.busy = False
             for b in self.buttons: b.configure(state="normal")
             if error:
+                if self.analysis_reader and not self.analysis_reader.finished:
+                    self.analysis_reader.finished = True
+                    self.analysis_status.set("Analysis failed")
                 self.note("Error: " + error)
                 self.refresh_dependencies()
                 messagebox.showerror("Task failed", error)
@@ -235,6 +286,11 @@ class App(tk.Tk):
         self.project = p
         self.folder.set(str(p)); self.binary.set(b)
         self.last_log = None
+        self.analysis_reader = None
+        self.analysis_status.set("Ready")
+        self.analysis_log.configure(state="normal")
+        self.analysis_log.delete("1.0","end")
+        self.analysis_log.configure(state="disabled")
         self.replace(self.input, ""); self.replace(self.output, ""); self.replace(self.build_output, "")
         self.refresh()
         self.note("Project: " + str(p))
@@ -356,14 +412,26 @@ class App(tk.Tk):
         def go():
             args, export = core.ghidra_command(path, p, binary, self.platform.get(), self.processor.get(), self.base.get())
             log = export.parent / "ghidra.log"
+            self.analysis_reader = LiveLog(log)
+            self.analysis_status.set("Analyzing game")
+            self.analysis_log.configure(state="normal")
+            self.analysis_log.delete("1.0","end")
+            self.analysis_log.insert("end","Starting Ghidra\n")
+            self.analysis_log.configure(state="disabled")
             def done(rc):
+                self.analysis_reader.finished = True
                 self.refresh()
                 self.note("Ghidra exit %d. Log: %s" % (rc, log))
                 self.note(core.tail(log))
                 if rc or not (export / "summary.txt").is_file():
+                    self.analysis_status.set("Analysis failed")
                     messagebox.showerror("Analysis failed", core.ghidra_error(log, rc) if rc else "Ghidra did not export functions. See Activity.")
                 else:
-                    self.note((export / "summary.txt").read_text(encoding="utf-8"))
+                    summary = (export / "summary.txt").read_text(encoding="utf-8")
+                    self.note(summary)
+                    values = dict(line.split(": ",1) for line in summary.splitlines() if ": " in line)
+                    state = "Cancelled" if values.get("Cancelled") == "true" else "Complete"
+                    self.analysis_status.set(state + " | Exported: " + values.get("Exported","0") + " | Failed: " + values.get("Failed","0"))
             self.task("Analyzing game. Log: " + str(log), lambda: core.run_ghidra(args, p, log), done)
         self.guard(go)
 

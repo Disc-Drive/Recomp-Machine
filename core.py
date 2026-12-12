@@ -14,7 +14,7 @@ import tempfile
 import re
 import dependencies
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light"}
