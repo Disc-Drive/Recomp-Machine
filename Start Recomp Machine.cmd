@@ -6,5 +6,10 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+py -3 check_source.py
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
 py -3 app.py
 if errorlevel 1 pause

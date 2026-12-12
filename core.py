@@ -14,7 +14,7 @@ import tempfile
 import re
 import dependencies
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light"}
@@ -221,90 +221,18 @@ def ghidra_java_command(args, env):
     vmargs = launch_support("-vmargs")
     # LaunchSupport emits one JVM option per line, not a shell command.
     # Some launch.properties values quote paths for the batch launcher.
-    vmargs = [re.sub(r'^(.*?)="(.*)"
-
-def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
-    p = Path(project)
-    b = Path(binary).resolve()
-    if not b.is_file():
-        raise ValueError("Original binary is missing.")
-    exe = find_ghidra(ghidra)
-    run = p / "analysis" / uuid.uuid4().hex[:12]
-    export = run / "functions"
-    export.mkdir(parents=True)
-    args = [exe, str(run), "game", "-import", str(b), "-scriptPath",
-            str(ROOT / "ghidra_scripts"), "-postScript", "ExportFunctions.java", str(export),
-            "-analysisTimeoutPerFile", "900"]
-    if platform == "GBA raw ARM":
-        processor, base = "ARM:LE:32:v4t", "08000000"
-        args += ["-preScript", "SeedGba.java"]
-    if platform in ("GBA raw ARM", "Custom raw"):
-        base = base.strip().removeprefix("0x")
-        if not processor.strip() or not base or any(c not in "0123456789abcdefABCDEF" for c in base):
-            raise ValueError("Raw import requires a Ghidra processor ID and hexadecimal base.")
-        args += ["-loader", "BinaryLoader", "-loader-baseAddr", base, "-processor", processor.strip()]
-    return args, export
-
-def run_command(args, cwd, log, timeout=1800, env_override=None):
-    if not args or any(not isinstance(a, str) or not a for a in args):
-        raise ValueError("Command must be a nonempty JSON array of nonempty strings.")
-    args = list(args)
-    program = dependencies.tool(args[0]) or args[0]
-    args[0] = program
-    if os.name == "nt" and Path(program).suffix.lower() in (".bat", ".cmd"):
-        # cmd.exe expands percent/metacharacters even in some quoted contexts.
-        if any(any(c in a for c in '%!&|<>^"\r\n') for a in args):
-            raise ValueError("Batch command paths/arguments contain unsupported cmd characters.")
-        quoted = " ".join('"' + a + '"' for a in args)
-        command = 'cmd.exe /d /v:off /s /c "' + quoted + '"'
-    else:
-        command = args
-    log = Path(log)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w", encoding="utf-8", errors="replace") as f:
-        f.write("Command: " + repr(args) + "\n\n")
-        f.flush()
-        kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        env = dependencies.environment() if env_override is None else dict(env_override)
-        if os.name == "nt" and getattr(sys, "frozen", False):
-            import ctypes
-            ctypes.windll.kernel32.SetDllDirectoryW(None)
-            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-        proc = subprocess.Popen(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, env=env, **kwargs)
-        try:
-            return proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
-            else:
-                proc.kill()
-            proc.wait()
-            raise RuntimeError("Tool timed out. Log: " + str(log))
-
-def tail(path, limit=16000):
-    with Path(path).open("rb") as f:
-        f.seek(0, 2)
-        f.seek(max(0, f.tell() - limit))
-        return f.read().decode("utf-8", "replace")
-
-def code_only(text):
-    import re
-    m = re.search(r"^\x60\x60\x60(?:c|cpp|c\+\+)?[ \t]*\r?\n(.*?)^\x60\x60\x60[ \t]*$", text, re.M | re.S | re.I)
-    return m.group(1) if m else text
-
-def save_source(project, name, text):
-    if not name or Path(name).name != name or not name.lower().endswith((".c", ".h", ".cpp", ".hpp")) or any(c in name for c in '\\/:*?"<>|'):
-        raise ValueError("Enter a plain C/C++ filename, not a path.")
-    p = Path(project) / "source" / name
-    with p.open("x", encoding="utf-8") as f:
-        f.write(text)
-    return p
-, r'\1=\2', arg) for arg in vmargs]
+    # Remove outer value quotes without using a regular expression.
+    normalized = []
+    for arg in vmargs:
+        key, sep, value = arg.partition("=")
+        if sep and len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+            arg = key + sep + value[1:-1]
+        normalized.append(arg)
     memory = env.get("GHIDRA_HEADLESS_MAXMEM") or env.get("GHIDRA_MAXMEM") or "2G"
     if not re.fullmatch(r"\d+[gGmMkK]", memory):
         raise ValueError("Invalid Ghidra memory setting.")
     home = env.get("USERPROFILE") or str(Path.home())
-    return [str(java), *vmargs, "-Duser.home=" + home, "-Xmx" + memory,
+    return [str(java), *normalized, "-Duser.home=" + home, "-Xmx" + memory,
             "-XX:ParallelGCThreads=2", "-XX:CICompilerCount=2",
             "-cp", str(utility), "ghidra.Ghidra",
             "ghidra.app.util.headless.AnalyzeHeadless", *args[1:]]
@@ -313,6 +241,7 @@ def run_ghidra(args, cwd, log, timeout=1800):
     env = ghidra_environment(args[0])
     command = ghidra_java_command(args, env)
     return run_command(command,cwd,log,timeout=timeout,env_override=env)
+
 
 def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
     p = Path(project)

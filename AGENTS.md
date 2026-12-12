@@ -20,3 +20,8 @@ These rules apply to all user-facing copy in this project, including labels, but
 - Offer to install missing dependencies only after the user starts an operation that needs them or explicitly requests setup.
 - Install only the tools needed by that operation. Reuse installed tools when possible.
 - If declined, return without starting the operation. After successful setup, continue the requested operation.
+
+## Release validation
+
+- Compile every Python source file and run the unit test suite before publishing a release. Check the exact committed source, not just a draft.
+- Do not claim tests passed unless they were executed. Report any environment limitations.

@@ -36,6 +36,7 @@ def git_commit():
 def main():
     if os.name != "nt" or sys.version_info < (3, 11):
         raise SystemExit("Build on Windows with Python 3.11 or later.")
+    subprocess.run([sys.executable, str(ROOT / "check_source.py")], check=True, cwd=ROOT)
     import dependencies
     if "--skip-tool-setup" not in sys.argv:
         dependencies.install_all()
