@@ -176,6 +176,34 @@ def environment(env=None):
 def tool(name):
     return shutil.which(name, path=environment()["PATH"])
 
+COMMAND_TOOLS = {
+    "clang": "llvm", "clang++": "llvm", "clang-cl": "llvm",
+    "llvm-ar": "llvm", "ld.lld": "llvm", "lld-link": "llvm",
+    "cmake": "cmake", "ninja": "ninja", "gh": "gh", "git": "git",
+}
+
+def command_key(command):
+    name = Path(command).name.lower().removesuffix(".exe")
+    return COMMAND_TOOLS.get(name)
+
+def missing_commands(commands):
+    result = []
+    for command in commands:
+        key = command_key(command)
+        if key and not tool(command) and key not in result:
+            result.append(key)
+    return tuple(result)
+
+def build_commands(args):
+    commands = [args[0]]
+    if command_key(args[0]) == "cmake":
+        if any(a == "Ninja" or a == "-GNinja" for a in args):
+            commands.append("ninja")
+        for arg in args:
+            if arg.startswith(("-DCMAKE_C_COMPILER=", "-DCMAKE_CXX_COMPILER=")):
+                commands.append(arg.split("=", 1)[1])
+    return commands
+
 def ghidra_root():
     p = location("ghidra")
     return str(p.parent.parent) if p else ""

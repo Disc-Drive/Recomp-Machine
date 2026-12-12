@@ -48,8 +48,6 @@ class App(tk.Tk):
         self.apply_appearance()
         self.after(100, self.poll)
         self.refresh_dependencies()
-        if "--self-test" not in sys.argv and os.name == "nt":
-            self.after(350, self.first_run_dependencies)
 
     def close(self):
         if self.busy:
@@ -133,7 +131,6 @@ class App(tk.Tk):
         self.btn(row, "Download missing tools", self.install_dependencies)
         self.btn(row, "Verify tools", self.verify_dependencies)
         self.btn(row, "Open tools folder", self.open_tools)
-        ttk.Label(deps_box, text="Tools are installed automatically.", wraplength=790).pack(anchor="w")
         ttk.Label(settings, text="Enable the local API in Bionic settings and enter its URL.", wraplength=800).pack(anchor="w", pady=15)
         row = ttk.Frame(analysis); row.pack(fill="x")
         ttk.Label(row, text="Import format").pack(side="left", padx=(0, 8))
@@ -298,27 +295,41 @@ class App(tk.Tk):
         if managed and (not existing or not Path(existing).exists()):
             self.vars["ghidra"].set(managed)
 
-    def first_run_dependencies(self):
-        if self.busy or all(dependencies.status().values()):
+    def with_dependencies(self, keys, action):
+        if self.busy:
             return
-        self.tabs.select(1)
-        self.install_dependencies()
+        keys = tuple(dict.fromkeys(keys))
+        if not keys:
+            return action()
+        names = ", ".join(dependencies.SPECS[k][0] for k in keys)
+        if not messagebox.askyesno("Missing tools", "Download " + names + "?"):
+            return
+        self.download_dependencies(keys, action)
+
+    def download_dependencies(self, keys, action=None):
+        def done(result):
+            self.refresh_dependencies()
+            settings = core.load_settings()
+            settings["ghidra"] = self.vars["ghidra"].get()
+            core.save_settings(settings)
+            self.note("Tools installed")
+            if action:
+                action()
+        self.task("Downloading tools", lambda: dependencies.install_all(self.progress_events.put, keys=keys), done)
 
     def install_dependencies(self):
-        if all(dependencies.status().values()):
+        if self.busy:
+            return
+        keys = tuple(k for k,v in dependencies.status().items() if not v)
+        if not keys:
             self.refresh_dependencies()
             self.note("All tools installed")
             return
-        if not messagebox.askyesno("Set up Recomp Machine", "Download missing tools? Several GB of disk space may be required."):
-            return
-        def done(result):
-            self.refresh_dependencies()
-            core.save_settings({k:v.get() for k,v in self.vars.items()})
-            self.note("Tools installed")
-        self.task("Downloading tools", lambda: dependencies.install_all(self.progress_events.put), done)
+        self.with_dependencies(keys, lambda: None)
 
     def verify_dependencies(self):
-        self.task("Testing tools", dependencies.verify_tools, self.note)
+        keys = tuple(k for k,v in dependencies.status().items() if not v)
+        self.with_dependencies(keys, lambda: self.task("Testing tools", dependencies.verify_tools, self.note))
 
     def open_tools(self):
         def go():
@@ -328,13 +339,22 @@ class App(tk.Tk):
 
     def check_ghidra(self):
         path = self.vars["ghidra"].get()
-        self.task("Checking Ghidra", lambda: core.check_ghidra(path), self.note)
+        self.guard(lambda: self.with_dependencies(core.missing_ghidra_tools(path),
+            lambda: self.task("Checking Ghidra", lambda: core.check_ghidra(path), self.note)))
 
     def analyze(self):
         def go():
             p = self.require_project()
             _, binary = core.open_project(p)
-            args, export = core.ghidra_command(self.vars["ghidra"].get(), p, binary, self.platform.get(), self.processor.get(), self.base.get())
+            if not Path(binary).is_file():
+                raise ValueError("Original binary is missing.")
+            path = self.vars["ghidra"].get()
+            self.with_dependencies(core.missing_ghidra_tools(path), lambda: self.start_analysis(p, binary, path))
+        self.guard(go)
+
+    def start_analysis(self, p, binary, path):
+        def go():
+            args, export = core.ghidra_command(path, p, binary, self.platform.get(), self.processor.get(), self.base.get())
             log = export.parent / "ghidra.log"
             def done(rc):
                 self.refresh()
@@ -395,6 +415,12 @@ class App(tk.Tk):
             args = json.loads(self.command.get())
             if not isinstance(args, list) or not args or any(not isinstance(a,str) or not a for a in args):
                 raise ValueError("Build arguments must be a JSON array of strings.")
+            self.with_dependencies(dependencies.missing_commands(dependencies.build_commands(args)),
+                                   lambda: self.start_build(p, args))
+        self.guard(go)
+
+    def start_build(self, p, args):
+        def go():
             if not messagebox.askokcancel("Run local tool", "Run this command?\n\n" + repr(args)):
                 return
             import uuid

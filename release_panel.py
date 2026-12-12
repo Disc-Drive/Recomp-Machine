@@ -24,9 +24,9 @@ class ReleasePanel:
         login.pack(fill="x", pady=6)
         ttk.Label(login, textvariable=self.auth).pack(anchor="w")
         row = ttk.Frame(login); row.pack(fill="x")
-        app.btn(row, "Sign in with GitHub", lambda: app.guard(rm.start_login))
+        app.btn(row, "Sign in with GitHub", lambda: self.with_tools(("gh",), rm.start_login))
         app.btn(row, "Check access", self.check_access)
-        app.btn(row, "Set up missing tools", app.install_dependencies)
+        app.btn(row, "Set up missing tools", lambda: self.with_tools(("gh", "git"), lambda: app.note("Tools installed")))
         up = ttk.LabelFrame(parent, text="Application updates", padding=8)
         up.pack(fill="x", pady=6)
         ttk.Label(up, textvariable=self.available).pack(anchor="w")
@@ -51,6 +51,9 @@ class ReleasePanel:
         app.btn(row, "Publish update", self.publish)
         app.btn(row, "View releases", lambda: webbrowser.open("https://github.com/" + rm.REPO + "/releases"))
 
+    def with_tools(self, commands, action):
+        return self.app.guard(lambda: self.app.with_dependencies(dependencies.missing_commands(commands), action))
+
     def install_python(self):
         if not messagebox.askyesno("Install build Python", "Install Python for local release building using Windows Package Manager if it is missing?"):
             return
@@ -60,7 +63,7 @@ class ReleasePanel:
         def done(p):
             self.auth.set("Authenticated: " + str(p) + (". Publishing enabled" if p in rm.ADMIN else ". Download only"))
             self.app.note(self.auth.get())
-        self.app.task("Checking access", rm.permission, done)
+        self.with_tools(("gh",), lambda: self.app.task("Checking access", rm.permission, done))
 
     def pull(self):
         if not messagebox.askokcancel("Pull source", "Download the latest source and configure GitHub authentication? Source folder:\n" + str(rm.CHECKOUT)):
@@ -69,7 +72,7 @@ class ReleasePanel:
             self.source.set("Source: main @ " + commit[:12])
             self.built.set("Build required")
             self.app.note(self.source.get())
-        self.app.task("Downloading source", rm.sync_source, done)
+        self.with_tools(("gh","git"), lambda: self.app.task("Downloading source", rm.sync_source, done))
 
     def build(self):
         if not messagebox.askokcancel("Build local EXE", "Build and test the executable?"):
@@ -78,7 +81,7 @@ class ReleasePanel:
             data, log = result
             self.built.set("Built v" + data["version"] + " @ " + data["commit"][:12] + ". Tests passed")
             self.app.note(self.built.get() + "\nLog: " + str(log))
-        self.app.task("Building executable", rm.build_source, done)
+        self.with_tools(("gh","git"), lambda: self.app.task("Building executable", rm.build_source, done))
 
     def open_dist(self):
         def go():
@@ -93,8 +96,8 @@ class ReleasePanel:
         notes = self.notes.get("1.0", "end-1c").strip()
         if not messagebox.askyesno("Publish GitHub release", "Publish a new release to " + rm.REPO + "?"):
             return
-        self.app.task("Publishing release", lambda: rm.publish(notes),
-                      lambda url: self.app.note("Published: " + url))
+        self.with_tools(("gh","git"), lambda: self.app.task("Publishing release", lambda: rm.publish(notes),
+                      lambda url: self.app.note("Published: " + url)))
 
     def check_update(self):
         def done(info):
@@ -102,7 +105,7 @@ class ReleasePanel:
             tag = info["tagName"]
             self.available.set(("Update available: " if rm.newer(tag) else "No newer release: ") + tag)
             self.app.note(self.available.get())
-        self.app.task("Checking for updates", rm.latest, done)
+        self.with_tools(("gh",), lambda: self.app.task("Checking for updates", rm.latest, done))
 
     def install(self):
         def go():
@@ -120,7 +123,7 @@ class ReleasePanel:
                     return
                 rm.install(stage, tag)
                 self.app.destroy()
-            self.app.task("Downloading " + tag, lambda: rm.download(tag), done)
+            self.with_tools(("gh",), lambda: self.app.task("Downloading " + tag, lambda: rm.download(tag), done))
         self.app.guard(go)
 
     def rollback(self):

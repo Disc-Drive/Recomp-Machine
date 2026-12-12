@@ -14,7 +14,7 @@ import tempfile
 import re
 import dependencies
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light"}
@@ -138,6 +138,16 @@ def ghidra_java_min(launcher):
         if m:
             return 25 if tuple(map(int,m.groups())) >= (12,2) else 21
     return 25
+
+def missing_ghidra_tools(path):
+    try:
+        launcher = find_ghidra(path)
+    except ValueError:
+        missing = ["ghidra"]
+        if not dependencies.find_java(25):
+            missing.insert(0, "java")
+        return tuple(missing)
+    return () if dependencies.find_java(ghidra_java_min(launcher)) else ("java",)
 
 def ghidra_environment(launcher):
     minimum = ghidra_java_min(launcher)
