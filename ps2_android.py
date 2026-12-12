@@ -14,6 +14,7 @@ import managed_process
 import android_build
 import ps2_host
 import ps2_packaging
+import ps2_launcher
 from analysis_run import CANCELLED
 
 URL = "https://github.com/ran-j/PS2Recomp.git"
@@ -226,7 +227,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     if git_text(root,"rev-parse","HEAD")!=REVISION:
         raise ValueError("Unexpected PS2Recomp revision")
     tracked=git_text(root,"diff","--name-only","HEAD").splitlines()
-    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE,ps2_packaging.DESKTOP_SETTINGS}:
+    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE,ps2_packaging.DESKTOP_SETTINGS,ps2_launcher.MANIFEST,ps2_launcher.MAIN_CPP}:
         raise ValueError("Managed PS2Recomp checkout has unexpected local changes")
     original=git_text(root,"show","HEAD:"+ps2_host.HOST_CMAKE)
     patched=ps2_host.dependency_source(original)+"\n"
@@ -273,6 +274,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     notify("Preparing Android runtime configuration")
     configure_runner(root,package)
     ps2_packaging.remove_desktop_settings(root)
+    ps2_launcher.write(root,lambda name:git_text(root,"show","HEAD:"+name),elf.name,sha,binary.suffix.lower()==".iso")
     # Fetch the existing Android dependencies outside CMake so the SDK's
     # older CMake does not launch nested Ninja dependency builds on Windows.
     android_sources=cache/"a4"
@@ -332,6 +334,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
         env_override=ps2_host.dependency_environment(env))
     result={"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
         "package":package,"device_root":device_root,"generated_units":count,
+        "launcher":ps2_launcher.ACTIVITY,
         "analysis":"Custom function map" if config else "Upstream heuristic analyzer",
         "validation":"Signed ARM64 APK. Gameplay not verified." if rc==0 and paths else "APK not produced or verified."}
     return rc,paths,result
@@ -379,4 +382,4 @@ def install(apk,binary,info,sdk_choice,cancel,log,notify):
     rc=run([str(adb),"push",str(elf),device+"/"+elf.name],elf.parent)
     if rc:return rc
     notify("Launching PS2 Android build")
-    return run([str(adb),"shell","am","start","-W","-n",info["package"]+"/android.app.NativeActivity"],elf.parent)
+    return run([str(adb),"shell","am","start","-W","-n",info["package"]+"/"+info.get("launcher","android.app.NativeActivity")],elf.parent)

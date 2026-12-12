@@ -1,4 +1,4 @@
-# Recomp Machine v0.8.4
+# Recomp Machine v0.8.5
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -132,3 +132,5 @@ PS2 host dependency setup skips toml11 documentation and test submodules, uses a
 PS2 Android packaging omits the upstream desktop-only CMakeSettings.json from the managed checkout to avoid the AGP CXX1425 configuration error. The runtime uses pinned, separately fetched raylib and sse2neon source directories to avoid nested CMake dependency download builds. The successful host build and generated C++ cache from v0.8.2 are reused. Reports separately count unhandled PS2 instructions and retain recent error samples. Unhandled instructions remain a gameplay compatibility issue; successful code generation does not validate their behavior.
 
 PS2 Android native staging now uses a short per-game cache directory and a 200-character CMake object path budget. The managed raylib build copies the original NDK native activity glue into its binary directory at CMake configuration time, preventing the SDK path from being reproduced in a deeply nested object filename. The existing generated PS2 sources and fetched dependencies are reused. Android native objects are rebuilt once in the new staging location. The fix does not modify NDK files or Windows registry settings.
+
+PS2 Android APKs now open a game-data launcher before starting the native runtime. For manual installation, mount the original ISO on the PC, copy its contents into a folder in Android shared storage, and choose Import game folder inside the installed app. The launcher checks the exact boot executable SHA-256 and imports disc data into app-specific storage. Select Play to launch the native process. Share runtime report exports the game process exit reason on Android 11 or newer and captured native runtime messages without ADB. This does not fix missing PS2 instruction support. Android device behavior remains untested.
