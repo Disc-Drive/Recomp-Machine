@@ -13,6 +13,7 @@ import dependencies
 import managed_process
 import android_build
 import ps2_host
+import ps2_packaging
 from analysis_run import CANCELLED
 
 URL = "https://github.com/ran-j/PS2Recomp.git"
@@ -146,6 +147,7 @@ def configure_runner(root,package):
     # Generated functions are independent translation units; keep memory use bounded.
     gradle=replace_once(gradle,"'-DPS2X_RUNNER_UNITY_BUILD_BATCH_SIZE=32',",
         "'-DPS2X_ENABLE_RUNNER_UNITY_BUILD=OFF',\n                        '-DPS2X_ENABLE_RUNNER_PCH=OFF',\n                        '-DPS2X_ENABLE_LTO=OFF',")
+    gradle=ps2_packaging.patch_gradle(gradle)
     changed=gradle+"\n"
     if (root/gradle_path).read_text(encoding="utf-8")!=changed:
         (root/gradle_path).write_text(changed,encoding="utf-8")
@@ -224,7 +226,7 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     if git_text(root,"rev-parse","HEAD")!=REVISION:
         raise ValueError("Unexpected PS2Recomp revision")
     tracked=git_text(root,"diff","--name-only","HEAD").splitlines()
-    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE}:
+    if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle",ps2_host.HOST_CMAKE,ps2_packaging.DESKTOP_SETTINGS}:
         raise ValueError("Managed PS2Recomp checkout has unexpected local changes")
     original=git_text(root,"show","HEAD:"+ps2_host.HOST_CMAKE)
     patched=ps2_host.dependency_source(original)+"\n"
@@ -268,7 +270,41 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     else:
         notify("Reusing PS2 native source")
         count=stage_generated(generated,installed)
+    notify("Preparing Android runtime configuration")
     configure_runner(root,package)
+    ps2_packaging.remove_desktop_settings(root)
+    # Fetch the existing Android dependencies outside CMake so the SDK's
+    # older CMake does not launch nested Ninja dependency builds on Windows.
+    android_sources=cache/"a4"
+    android_sources.mkdir(exist_ok=True)
+    for name,url,revision,required_file,_ in ps2_packaging.SOURCES:
+        folder=android_sources/name
+        if not (folder/".git").is_dir():
+            if folder.exists() and any(folder.iterdir()):
+                raise ValueError("Unexpected Android dependency directory: "+str(folder))
+            rc=run("Preparing "+name,["git","init",str(folder)],android_sources)
+            if rc:return rc,[],{}
+        try:
+            origin=git_text(folder,"remote","get-url","origin")
+        except RuntimeError:
+            rc=run("Configuring "+name,["git","remote","add","origin",url],folder)
+            if rc:return rc,[],{}
+            origin=git_text(folder,"remote","get-url","origin")
+        if origin!=url:
+            raise ValueError("Unexpected Android dependency origin: "+name)
+        try:
+            current=git_text(folder,"rev-parse","HEAD")
+        except RuntimeError:
+            current=""
+        if current!=revision:
+            rc=run("Downloading "+name,["git","fetch","--depth","1","origin",revision],folder)
+            if rc:return rc,[],{}
+            rc=run("Checking out "+name,["git","checkout","--detach",revision],folder)
+            if rc:return rc,[],{}
+        if git_text(folder,"rev-parse","HEAD")!=revision or not (folder/required_file).is_file():
+            raise RuntimeError("Incomplete Android dependency: "+name)
+        if git_text(folder,"diff","--name-only","HEAD"):
+            raise ValueError("Android dependency has local modifications: "+name)
     sdk=android_build.sdk_root(sdk_choice)
     java=android_build.java_root(java_choice)
     env=android_build.environment(sdk,java)
@@ -283,13 +319,13 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
         if rc:return rc,[],{}
     device_root="/storage/emulated/0/Android/data/"+package+"/files"
     rc,paths=android_build.build(project,root,sdk_choice,java_choice,cancel,log,notify,
-        gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,),
+        gradle_args=("-Pps2xBootElf="+device_root+"/"+elf.name,*ps2_packaging.gradle_arguments(android_sources)),
         required_library="libps2EntryRunner.so",gradle_executable=str(gradle),
         env_override=ps2_host.dependency_environment(env))
     result={"source":URL,"revision":REVISION,"elf":str(elf),"elf_sha256":sha,
         "package":package,"device_root":device_root,"generated_units":count,
         "analysis":"Custom function map" if config else "Upstream heuristic analyzer",
-        "validation":"APK structure and signature only. Gameplay not verified."}
+        "validation":"Signed ARM64 APK. Gameplay not verified." if rc==0 and paths else "APK not produced or verified."}
     return rc,paths,result
 
 def install(apk,binary,info,sdk_choice,cancel,log,notify):

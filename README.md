@@ -1,4 +1,4 @@
-# Recomp Machine v0.8.2
+# Recomp Machine v0.8.3
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -128,3 +128,5 @@ Choose a PS2 ISO as the original game, select Android, leave runtime paths empty
 PS2 host tool configuration uses CMake 3.30 or later with CMP0168 NEW to populate FetchContent directly rather than start nested Ninja builds. A new short host build directory avoids reusing failed manifests. The host build is explicitly configured on every run and automatic Ninja regeneration is disabled for that directory. The report records the last PS2 stage and recent commands. This addresses the Yakuza report from v0.8.0; the actual Windows build and Android gameplay still require testing.
 
 PS2 host dependency setup skips toml11 documentation and test submodules, uses a shorter FetchContent directory and enables Git long paths for PS2 build processes without modifying global Git settings. A fresh host build directory avoids reusing incomplete v0.8.1 checkouts. Android builds also inherit the scoped Git setting. Existing project and ROM files remain untouched. Actual Windows/Android integration remains to be verified.
+
+PS2 Android packaging omits the upstream desktop-only CMakeSettings.json from the managed checkout to avoid the AGP CXX1425 configuration error. The runtime uses pinned, separately fetched raylib and sse2neon source directories to avoid nested CMake dependency download builds. The successful host build and generated C++ cache from v0.8.2 are reused. Reports separately count unhandled PS2 instructions and retain recent error samples. Unhandled instructions remain a gameplay compatibility issue; successful code generation does not validate their behavior.

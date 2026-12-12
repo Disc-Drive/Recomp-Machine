@@ -65,6 +65,7 @@ def log_summary(path):
     first=[]
     last=deque(maxlen=45)
     samples=[]
+    recent_errors=deque(maxlen=12)
     commands=deque(maxlen=12)
     timing=[]
     counts=Counter()
@@ -90,6 +91,8 @@ def log_summary(path):
                 counts["Ninja manifest regeneration failures"]+=1
             if "filename too long" in lower or "path too long" in lower:
                 counts["Path length failures"]+=1
+            if "unhandled-instruction" in lower: counts["Unhandled PS2 instruction reports"]+=1
+            if "cxx1425" in lower: counts["Android native configuration errors"]+=1
             if "unable to resolve constructor" in lower: counts["Instruction decoding errors"]+=1
             if "invalid instruction address" in lower: counts["Invalid instruction addresses"]+=1
             if "non-existing memory" in lower: counts["Invalid memory references"]+=1
@@ -97,6 +100,7 @@ def log_summary(path):
             if "analysis timed out" in lower: counts["Analysis timeouts"]+=1
             if re.search(r"\b(?:error|fatal|exception|failed|mismatch|timed out|undefined reference)\b",lower) and "export progress:" not in lower:
                 counts["Error or failure lines"]+=1
+                recent_errors.append(line)
                 if len(samples)<18:
                     samples.append(line)
             if len(timing)<40 and re.search(r"\s+\d+(?:\.\d+)?\s+secs?\b",line):
@@ -109,6 +113,7 @@ def log_summary(path):
         json_text(dict(counts)),"Opening lines:","\n".join(first)[:4000],
         "Recent commands:","\n".join(commands)[-6000:],
         "First failure lines:","\n".join(samples)[:4000],
+        "Recent failure lines:","\n".join(recent_errors)[-4000:],
         "Analyzer timings:","\n".join(timing)[:4000],"Final lines:","\n".join(last)[-6000:]])
 
 def game_info(binary):
