@@ -18,7 +18,7 @@ import dependencies
 import managed_process
 from analysis_run import CANCELLED, PROCESS_TIMEOUT, analysis_options
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light",

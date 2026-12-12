@@ -12,6 +12,7 @@ import core
 import dependencies
 import managed_process
 import android_build
+import ps2_host
 from analysis_run import CANCELLED
 
 URL = "https://github.com/ran-j/PS2Recomp.git"
@@ -225,14 +226,10 @@ def build(project,binary,options,sdk_choice,java_choice,cancel,log,notify):
     tracked=git_text(root,"diff","--name-only","HEAD").splitlines()
     if set(tracked)-{"ps2xRuntime/CMakeLists.txt","android/app/build.gradle"}:
         raise ValueError("Managed PS2Recomp checkout has unexpected local changes")
-    host=root/"build-host"
-    rc=run("Configuring PS2 host tools",["cmake","-S",str(root),"-B",str(host),"-G","Ninja",
-        "-DCMAKE_BUILD_TYPE=Release","-DCMAKE_C_COMPILER=clang","-DCMAKE_CXX_COMPILER=clang++",
-        "-DPS2X_BUILD_RECOMP=ON","-DPS2X_BUILD_ANALYZER=ON","-DPS2X_BUILD_RUNTIME=OFF",
-        "-DPS2X_BUILD_TEST=OFF","-DPS2X_BUILD_STUDIO=OFF","-DPS2X_ENABLE_LTO=OFF"],root)
+    host=root/ps2_host.HOST_DIRECTORY
+    rc=run("Configuring PS2 host tools",ps2_host.configure_command(root),root)
     if rc:return rc,[],{}
-    rc=run("Building PS2 analyzer and recompiler",["cmake","--build",str(host),"--target",
-        "ps2_analyzer","ps2_recomp","--parallel","4"],root)
+    rc=run("Building PS2 analyzer and recompiler",ps2_host.build_command(root),root)
     if rc:return rc,[],{}
     analyzer=host/"ps2xAnalyzer"/"ps2_analyzer.exe"
     translator=host/"ps2xRecomp"/"ps2_recomp.exe"

@@ -65,6 +65,7 @@ def log_summary(path):
     first=[]
     last=deque(maxlen=45)
     samples=[]
+    commands=deque(maxlen=12)
     timing=[]
     counts=Counter()
     read=0
@@ -83,6 +84,10 @@ def log_summary(path):
                 first.append(line)
             last.append(line)
             lower=line.lower()
+            if line.startswith("Command:"):
+                commands.append(line)
+            if "manifest " in lower and "still dirty" in lower:
+                counts["Ninja manifest regeneration failures"]+=1
             if "unable to resolve constructor" in lower: counts["Instruction decoding errors"]+=1
             if "invalid instruction address" in lower: counts["Invalid instruction addresses"]+=1
             if "non-existing memory" in lower: counts["Invalid memory references"]+=1
@@ -100,6 +105,7 @@ def log_summary(path):
     return "\n".join(["Log: "+str(path),"Bytes: "+str(size),
         "Counts cover "+str(read)+" bytes"+(" - partial scan" if read<size else ""),
         json_text(dict(counts)),"Opening lines:","\n".join(first)[:4000],
+        "Recent commands:","\n".join(commands)[-6000:],
         "First failure lines:","\n".join(samples)[:4000],
         "Analyzer timings:","\n".join(timing)[:4000],"Final lines:","\n".join(last)[-6000:]])
 

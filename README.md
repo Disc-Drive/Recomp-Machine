@@ -1,4 +1,4 @@
-# Recomp Machine v0.8.0
+# Recomp Machine v0.8.1
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -124,3 +124,5 @@ Open Output report from the project page or status bar at any time, including wh
 ## Experimental PlayStation 2 to Android
 
 Choose a PS2 ISO as the original game, select Android, leave runtime paths empty, and Start build. ISO inputs are treated as PS2 candidates and checked for SYSTEM.CNF and BOOT2. For a standalone PS2 ELF, explicitly choose PlayStation 2 - PS2Recomp in Build setup. The app uses the pinned upstream ran-j/PS2Recomp revision a25c97a4284aab547cbf6f50758238c8cf4ac827 and builds its analyzer and translator. It generates C++ for the game, links the upstream Android runner, and builds an ARM64 APK through Gradle 8.9. Existing exact-game function maps can be supplied as a TOML in Build setup. The fallback analyzer is experimental for stripped retail ELFs; it cannot guarantee correct function boundaries. ISO extraction uses Windows tar or bsdtar. APK output goes to artifacts/android. Install Android installs the APK, extracts and transfers the user's disc files into its app-specific directory, and launches the runtime. Standalone ELF inputs transfer only the ELF and may need additional game assets. No original disc image is embedded in the APK. PS2Recomp's graphics, VU, IOP, syscall and touch support are incomplete; successful APK packaging is not a gameplay pass. This is a new experimental integration, not a universal PS2 port builder. Actual Windows and Android builds are unverified.
+
+PS2 host tool configuration uses CMake 3.30 or later with CMP0168 NEW to populate FetchContent directly rather than start nested Ninja builds. A new short host build directory avoids reusing failed manifests. The host build is explicitly configured on every run and automatic Ninja regeneration is disabled for that directory. The report records the last PS2 stage and recent commands. This addresses the Yakuza report from v0.8.0; the actual Windows build and Android gameplay still require testing.

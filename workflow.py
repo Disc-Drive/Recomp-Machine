@@ -146,6 +146,11 @@ def run(project,binary,options,sdk,java,cancel,log,notify):
             report["status"]="Cancelled" if cancel.is_set() else "Build failed"
         atomic_json(state,report)
         return rc
+    def ps2_stage(message):
+        report["current_stage"]=message
+        report.setdefault("stage_history",[]).append(message)
+        atomic_json(state,report)
+        notify(message)
     def translate(action):
         # A separate backend log is appended by core.run_command for multi-step runs.
         rc,folder=native.run(backend,action,project,binary,options["tool"],
@@ -188,13 +193,13 @@ def run(project,binary,options,sdk,java,cancel,log,notify):
             root=options["android_runtime"] or options["runtime"]
             def make_apk():
                 if not root and backend==ps2_android.PROFILE:
-                    rc,paths,info=ps2_android.build(project,binary,options,sdk,java,cancel,log,notify)
+                    rc,paths,info=ps2_android.build(project,binary,options,sdk,java,cancel,log,ps2_stage)
                     report["ps2_android"]=info
                 else:
                     rc,paths=android_build.build(project,root,sdk,java,cancel,log,notify)
                 report["artifacts"].extend(paths)
                 return rc
-            rc=step("Packaging Android runtime",make_apk)
+            rc=step("PS2 Android build" if not root and backend==ps2_android.PROFILE else "Packaging Android runtime",make_apk)
             if rc:return rc,report
         atomic_json(state,report)
     report["status"]="Build finished"
