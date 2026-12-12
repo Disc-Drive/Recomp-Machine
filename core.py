@@ -12,12 +12,16 @@ import uuid
 import sys
 import tempfile
 import re
+import time
+import signal
 import dependencies
+from analysis_run import CANCELLED, PROCESS_TIMEOUT, analysis_options
 
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
-            "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light"}
+            "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light",
+            "ghidra_heap": "2", "analysis_minutes": "15", "full_gba_analysis": "false"}
 ROOT = Path(__file__).resolve().parent
 
 def load_settings():
@@ -164,6 +168,8 @@ def ghidra_error(log, rc):
     lower = text.lower()
     if ("java" in lower and ("could not be found" in lower or "no supported" in lower or "jdk" in lower and "not found" in lower)):
         return "Ghidra could not find a compatible JDK."
+    if "invalid loader name" in lower and "gbaloader" in lower:
+        return "GBA loader is not installed for this Ghidra version. Select GBA raw ARM."
     if "was unexpected at this time" in lower:
         return "Ghidra launcher could not parse a file path."
     for line in reversed(text.splitlines()):
@@ -237,27 +243,37 @@ def ghidra_java_command(args, env):
             "-cp", str(utility), "ghidra.Ghidra",
             "ghidra.app.util.headless.AnalyzeHeadless", *args[1:]]
 
-def run_ghidra(args, cwd, log, timeout=1800):
+def run_ghidra(args, cwd, log, timeout=1800, cancel=None, heap=None):
+    if cancel is not None and cancel.is_set():
+        return CANCELLED
     env = ghidra_environment(args[0])
+    if heap is not None:
+        env["GHIDRA_HEADLESS_MAXMEM"] = str(heap) + "G"
     command = ghidra_java_command(args, env)
-    return run_command(command,cwd,log,timeout=timeout,env_override=env)
+    if cancel is not None and cancel.is_set():
+        return CANCELLED
+    return run_command(command,cwd,log,timeout=timeout,env_override=env,cancel=cancel)
 
 
-def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
+def ghidra_command(ghidra, project, binary, platform, processor="", base="", minutes=15, full=False):
     p = Path(project)
     b = Path(binary).resolve()
     if not b.is_file():
         raise ValueError("Original binary is missing.")
+    _, minutes = analysis_options(2, minutes)
     exe = find_ghidra(ghidra)
     run = p / "analysis" / uuid.uuid4().hex[:12]
     export = run / "functions"
     export.mkdir(parents=True)
     args = [exe, str(run), "game", "-import", str(b), "-scriptPath",
             str(ROOT / "ghidra_scripts"), "-postScript", "ExportFunctions.java", str(export),
-            "-analysisTimeoutPerFile", "900"]
-    if platform == "GBA raw ARM":
+            "-analysisTimeoutPerFile", str(minutes * 60)]
+    if platform in ("GBA raw ARM", "GBA loader"):
         processor, base = "ARM:LE:32:v4t", "08000000"
-        args += ["-preScript", "SeedGba.java"]
+        args += ["-preScript", "SeedGba.java", "true" if full else "false",
+                 "loader" if platform == "GBA loader" else "raw"]
+    if platform == "GBA loader":
+        args += ["-loader", "GBALoader", "-processor", processor]
     if platform in ("GBA raw ARM", "Custom raw"):
         base = base.strip().removeprefix("0x")
         if not processor.strip() or not base or any(c not in "0123456789abcdefABCDEF" for c in base):
@@ -265,7 +281,7 @@ def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
         args += ["-loader", "BinaryLoader", "-loader-baseAddr", base, "-processor", processor.strip()]
     return args, export
 
-def run_command(args, cwd, log, timeout=1800, env_override=None):
+def run_command(args, cwd, log, timeout=1800, env_override=None, cancel=None):
     if not args or any(not isinstance(a, str) or not a for a in args):
         raise ValueError("Command must be a nonempty JSON array of nonempty strings.")
     args = list(args)
@@ -290,16 +306,49 @@ def run_command(args, cwd, log, timeout=1800, env_override=None):
             import ctypes
             ctypes.windll.kernel32.SetDllDirectoryW(None)
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        if cancel is not None and cancel.is_set():
+            return CANCELLED
+        if os.name != "nt" and cancel is not None:
+            kwargs["start_new_session"] = True
         proc = subprocess.Popen(command, cwd=str(cwd), stdout=f, stderr=subprocess.STDOUT, shell=False, env=env, **kwargs)
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel is not None and cancel.is_set():
+                stop_process(proc, kwargs, cancel is not None)
+                f.write("\nAnalysis cancelled\n")
+                return CANCELLED
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stop_process(proc, kwargs, cancel is not None)
+                f.write("\nProcess timed out\n")
+                if cancel is not None:
+                    return PROCESS_TIMEOUT
+                raise RuntimeError("Tool timed out. Log: " + str(log))
+            try:
+                return proc.wait(timeout=min(0.25, remaining) if cancel is not None else remaining)
+            except subprocess.TimeoutExpired:
+                continue
+
+def stop_process(proc, kwargs, group=False):
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        killer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
         try:
-            return proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
-            else:
-                proc.kill()
-            proc.wait()
-            raise RuntimeError("Tool timed out. Log: " + str(log))
+            subprocess.run([str(killer), "/PID", str(proc.pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    elif group:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if proc.poll() is None:
+        proc.kill()
+    proc.wait(timeout=15)
+
 
 def tail(path, limit=16000):
     with Path(path).open("rb") as f:

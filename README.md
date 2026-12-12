@@ -1,4 +1,4 @@
-# Recomp Machine v0.4.4
+# Recomp Machine v0.5.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -7,6 +7,12 @@ Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes 
 Ghidra analysis uses the installed Ghidra Java launcher directly, avoiding Windows batch parsing of paths with spaces and parentheses. The Check Ghidra action uses the same launcher.
 
 The Decompile & reconstruct tab includes a resizable live analysis log and export counts. The full log is saved in the project analysis folder. Open full log opens the original file.
+
+## GBA analysis
+
+GBA raw ARM now maps RAM and I/O, marks the cartridge header as data and seeds the ARM entry point. Non-returning function discovery is off by default for GBA, with Non-returning functions enabling it. The separate GBA loader profile uses the installed upstream GBALoader extension if compatible with your Ghidra version. A compatible prebuilt extension for Ghidra 12.2 has not been found, so use GBA raw ARM for 12.2. No extension is silently installed. The upstream project is https://github.com/pudii/gba-ghidra-loader.
+
+Set Memory GB and Analysis minutes on the analysis tab. Cancel stops the analysis process and keeps exported files. The live log shows the stage and elapsed time; timeouts are identified as partial even when Ghidra exports successfully. The overall process limit is the analysis limit plus 60 minutes for export. These changes do not guarantee full game coverage or correct ARM/Thumb classification.
 
 ## Automatic dependency setup (Windows 11 x64)
 
@@ -70,3 +76,5 @@ For a first end-to-end test, use a small legally available homebrew executable o
 No GitHub Actions workflow is included. Do not commit ROMs, game assets, Ghidra projects, downloaded models, dependency binaries or generated build products. Keep workspaces outside the repository. Builds are local, with no Actions artifacts or paid inference required by the app.
 
 Third-party tools retain their own licenses. This repository does not distribute their binaries or game assets.
+
+For Pokémon Emerald, use a matching build of the existing pret/pokeemerald project as a reference for function coverage and names. Compare the ROM revision and symbol addresses before using it as ground truth. Recomp Machine does not yet import that project's symbol map or verify equivalent behavior automatically.

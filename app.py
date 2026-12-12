@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
@@ -13,6 +14,7 @@ from release_panel import ReleasePanel
 import dependencies
 import appearance
 from live_log import LiveLog
+from analysis_run import analysis_options, analysis_result
 
 class App(tk.Tk):
     def __init__(self):
@@ -45,6 +47,8 @@ class App(tk.Tk):
         self.files = []
         self.last_log = None
         self.analysis_reader = None
+        self.analysis_cancel = None
+        self.analysis_started = None
         self.analysis_status = tk.StringVar(value="Ready")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
@@ -137,11 +141,20 @@ class App(tk.Tk):
         ttk.Label(settings, text="Enable the local API in Bionic settings and enter its URL.", wraplength=800).pack(anchor="w", pady=15)
         row = ttk.Frame(analysis); row.pack(fill="x")
         ttk.Label(row, text="Import format").pack(side="left", padx=(0, 8))
-        ttk.Combobox(row, textvariable=self.platform, state="readonly", values=("GBA raw ARM", "Automatic", "Custom raw"), width=24).pack(side="left", padx=8)
+        ttk.Combobox(row, textvariable=self.platform, state="readonly", values=("GBA raw ARM", "GBA loader", "Automatic", "Custom raw"), width=24).pack(side="left", padx=8)
         self.btn(row, "Run Ghidra analysis", self.analyze)
         self.btn(row, "Refresh functions", self.refresh)
+        self.cancel_analysis_button = ttk.Button(row, text="Cancel", command=self.cancel_analysis, state="disabled")
+        self.cancel_analysis_button.pack(side="left", padx=4)
         self.field(analysis, "Custom processor ID", self.processor)
         self.field(analysis, "Hex base address", self.base)
+        options = ttk.Frame(analysis)
+        options.pack(fill="x", pady=4)
+        ttk.Label(options, text="Memory GB").pack(side="left")
+        ttk.Entry(options, textvariable=self.vars["ghidra_heap"], width=5).pack(side="left", padx=6)
+        ttk.Label(options, text="Analysis minutes").pack(side="left")
+        ttk.Entry(options, textvariable=self.vars["analysis_minutes"], width=5).pack(side="left", padx=6)
+        ttk.Checkbutton(options, text="Non-returning functions", variable=self.vars["full_gba_analysis"], onvalue="true", offvalue="false").pack(side="left", padx=8)
         workbench = ttk.Panedwindow(analysis, orient="vertical")
         workbench.pack(fill="both", expand=True)
         upper = ttk.Frame(workbench)
@@ -168,7 +181,7 @@ class App(tk.Tk):
         log_header.pack(fill="x")
         ttk.Label(log_header, text="Analysis log").pack(side="left")
         ttk.Label(log_header, textvariable=self.analysis_status).pack(side="left", padx=12)
-        self.btn(log_header, "Open full log", self.open_analysis_log)
+        ttk.Button(log_header, text="Open full log", command=self.open_analysis_log).pack(side="right")
         self.analysis_log = ScrolledText(lower, height=6, wrap="none", font=("Consolas", 9), undo=False)
         self.analysis_log.pack(fill="both", expand=True, pady=(2, 4))
         self.analysis_log.configure(state="disabled")
@@ -240,9 +253,19 @@ class App(tk.Tk):
             widget.configure(state="disabled")
             if follow:
                 widget.see("end")
-        if reader.progress and not reader.finished:
-            exported, failed = reader.progress
-            self.analysis_status.set("Exported: %d | Failed: %d" % (exported, failed))
+        if not reader.finished and self.analysis_started is not None:
+            elapsed = int(time.monotonic() - self.analysis_started)
+            stage = "Cancelling" if self.analysis_cancel and self.analysis_cancel.is_set() else reader.stage
+            status = "%s | %02d:%02d" % (stage, elapsed // 60, elapsed % 60)
+            if reader.progress is not None:
+                status += " | Exported: %d | Failed: %d" % reader.progress
+            self.analysis_status.set(status)
+
+    def cancel_analysis(self):
+        if self.analysis_cancel is not None:
+            self.analysis_cancel.set()
+            self.cancel_analysis_button.configure(state="disabled")
+            self.analysis_status.set("Cancelling")
 
     def open_analysis_log(self):
         def go():
@@ -272,6 +295,8 @@ class App(tk.Tk):
             if error:
                 if self.analysis_reader and not self.analysis_reader.finished:
                     self.analysis_reader.finished = True
+                    self.analysis_cancel = None
+                    self.cancel_analysis_button.configure(state="disabled")
                     self.analysis_status.set("Analysis failed")
                 self.note("Error: " + error)
                 self.refresh_dependencies()
@@ -410,29 +435,43 @@ class App(tk.Tk):
 
     def start_analysis(self, p, binary, path):
         def go():
-            args, export = core.ghidra_command(path, p, binary, self.platform.get(), self.processor.get(), self.base.get())
+            heap, minutes = analysis_options(self.vars["ghidra_heap"].get(), self.vars["analysis_minutes"].get())
+            full = self.vars["full_gba_analysis"].get() == "true"
+            args, export = core.ghidra_command(path, p, binary, self.platform.get(), self.processor.get(),
+                                               self.base.get(), minutes=minutes, full=full)
             log = export.parent / "ghidra.log"
+            settings = core.load_settings()
+            for key in ("ghidra_heap", "analysis_minutes", "full_gba_analysis"):
+                settings[key] = self.vars[key].get()
+            core.save_settings(settings)
+            cancel = threading.Event()
+            self.analysis_cancel = cancel
+            self.analysis_started = time.monotonic()
             self.analysis_reader = LiveLog(log)
-            self.analysis_status.set("Analyzing game")
+            self.analysis_status.set("Starting Ghidra")
             self.analysis_log.configure(state="normal")
             self.analysis_log.delete("1.0","end")
             self.analysis_log.insert("end","Starting Ghidra\n")
             self.analysis_log.configure(state="disabled")
+            self.cancel_analysis_button.configure(state="normal")
             def done(rc):
                 self.analysis_reader.finished = True
+                self.analysis_cancel = None
+                self.cancel_analysis_button.configure(state="disabled")
                 self.refresh()
-                self.note("Ghidra exit %d. Log: %s" % (rc, log))
-                self.note(core.tail(log))
-                if rc or not (export / "summary.txt").is_file():
-                    self.analysis_status.set("Analysis failed")
-                    messagebox.showerror("Analysis failed", core.ghidra_error(log, rc) if rc else "Ghidra did not export functions. See Activity.")
-                else:
-                    summary = (export / "summary.txt").read_text(encoding="utf-8")
-                    self.note(summary)
-                    values = dict(line.split(": ",1) for line in summary.splitlines() if ": " in line)
-                    state = "Cancelled" if values.get("Cancelled") == "true" else "Complete"
-                    self.analysis_status.set(state + " | Exported: " + values.get("Exported","0") + " | Failed: " + values.get("Failed","0"))
-            self.task("Analyzing game. Log: " + str(log), lambda: core.run_ghidra(args, p, log), done)
+                state, exported, failed = analysis_result(export, log, rc)
+                elapsed = int(time.monotonic() - self.analysis_started)
+                self.analysis_status.set("%s | %02d:%02d | Exported: %d | Failed: %d" % (state, elapsed//60, elapsed%60, exported, failed))
+                self.note(self.analysis_status.get())
+                if log.is_file():
+                    self.note("Log: " + str(log))
+                    self.note(core.tail(log))
+                if state == "Analysis failed":
+                    error = core.ghidra_error(log, rc) if rc and log.is_file() else "Ghidra did not export functions. See Activity."
+                    messagebox.showerror("Analysis failed", error)
+            # Give the export stage its own time after the auto-analysis limit.
+            self.task("Analyzing game", lambda: core.run_ghidra(args, p, log, timeout=minutes*60+3600,
+                                                               cancel=cancel, heap=heap), done)
         self.guard(go)
 
     def refresh(self):

@@ -12,6 +12,7 @@ class LiveLog:
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.pending = ""
         self.progress = None
+        self.stage = "Starting Ghidra"
         self.finished = False
         self.drained = False
 
@@ -30,6 +31,12 @@ class LiveLog:
         combined = self.pending + text
         for match in PROGRESS.finditer(combined):
             self.progress = tuple(map(int, match.groups()))
+        if "ANALYZING all memory and code" in combined:
+            self.stage = "Analyzing code"
+        if "REPORT: Execute script: ExportFunctions.java" in combined or PROGRESS.search(combined):
+            self.stage = "Exporting functions"
+        if "REPORT: Save succeeded" in combined:
+            self.stage = "Saving analysis"
         self.pending = combined.rsplit("\n", 1)[-1][-512:]
         self.drained = final
         return text
