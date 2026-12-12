@@ -1,4 +1,4 @@
-# Recomp Machine v0.5.0
+# Recomp Machine v0.5.1
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -6,7 +6,7 @@ Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes 
 
 Ghidra analysis uses the installed Ghidra Java launcher directly, avoiding Windows batch parsing of paths with spaces and parentheses. The Check Ghidra action uses the same launcher.
 
-The Decompile & reconstruct tab includes a resizable live analysis log and export counts. The full log is saved in the project analysis folder. Open full log opens the original file.
+The Decompile & reconstruct tab includes a resizable live analysis log and export counts. Log reads run in a separate worker, and the elapsed clock runs independently of log output. Temporary log access errors are reported without stopping progress updates. The full log is saved in the project analysis folder. Open full log opens the original file.
 
 ## GBA analysis
 

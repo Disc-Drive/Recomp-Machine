@@ -17,7 +17,7 @@ import signal
 import dependencies
 from analysis_run import CANCELLED, PROCESS_TIMEOUT, analysis_options
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light",

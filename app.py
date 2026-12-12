@@ -5,6 +5,7 @@ from pathlib import Path
 import queue
 import threading
 import time
+import traceback
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from tkinter.scrolledtext import ScrolledText
@@ -13,7 +14,7 @@ import sys
 from release_panel import ReleasePanel
 import dependencies
 import appearance
-from live_log import LiveLog
+from live_log import LogPump
 from analysis_run import analysis_options, analysis_result
 
 class App(tk.Tk):
@@ -49,17 +50,23 @@ class App(tk.Tk):
         self.analysis_reader = None
         self.analysis_cancel = None
         self.analysis_started = None
+        self.analysis_stage = "Ready"
+        self.analysis_progress = None
+        self.analysis_log_error = None
         self.analysis_status = tk.StringVar(value="Ready")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
         self.apply_appearance()
         self.after(100, self.poll)
+        self.after(250, self.analysis_clock)
         self.refresh_dependencies()
 
     def close(self):
         if self.busy:
             messagebox.showinfo("Task running", "A task is running. Close the app when it finishes.")
             return
+        if self.analysis_reader:
+            self.analysis_reader.close()
         self.destroy()
 
     def btn(self, parent, label, func):
@@ -239,27 +246,48 @@ class App(tk.Tk):
 
     def poll_analysis_log(self):
         reader = self.analysis_reader
-        if not reader or reader.drained:
+        if not reader:
             return
-        text = reader.read()
-        if text:
+        chunks = []
+        for text, stage, progress, error in reader.take():
+            if error:
+                if self.analysis_log_error != error:
+                    self.note("Log reader: " + error)
+                self.analysis_log_error = error
+                continue
+            self.analysis_log_error = None
+            if stage:
+                self.analysis_stage = stage
+            if progress is not None:
+                self.analysis_progress = progress
+            chunks.append(text)
+        if chunks:
             widget = self.analysis_log
             follow = widget.yview()[1] >= 0.99
             widget.configure(state="normal")
-            widget.insert("end", text)
-            lines = int(widget.index("end-1c").split(".")[0])
-            if lines > 3000:
-                widget.delete("1.0", str(lines - 3000 + 1) + ".0")
-            widget.configure(state="disabled")
-            if follow:
-                widget.see("end")
-        if not reader.finished and self.analysis_started is not None:
-            elapsed = int(time.monotonic() - self.analysis_started)
-            stage = "Cancelling" if self.analysis_cancel and self.analysis_cancel.is_set() else reader.stage
-            status = "%s | %02d:%02d" % (stage, elapsed // 60, elapsed % 60)
-            if reader.progress is not None:
-                status += " | Exported: %d | Failed: %d" % reader.progress
-            self.analysis_status.set(status)
+            try:
+                widget.insert("end", "".join(chunks))
+                lines = int(widget.index("end-1c").split(".")[0])
+                if lines > 3000:
+                    widget.delete("1.0", str(lines - 3000 + 1) + ".0")
+                if follow:
+                    widget.see("end")
+            finally:
+                widget.configure(state="disabled")
+
+    def analysis_clock(self):
+        try:
+            if self.analysis_cancel is not None and self.analysis_started is not None:
+                elapsed = int(time.monotonic() - self.analysis_started)
+                stage = "Cancelling" if self.analysis_cancel.is_set() else self.analysis_stage
+                status = "%s | %02d:%02d" % (stage, elapsed // 60, elapsed % 60)
+                if self.analysis_progress is not None:
+                    status += " | Exported: %d | Failed: %d" % self.analysis_progress
+                if self.analysis_log_error:
+                    status += " | Log unavailable"
+                self.analysis_status.set(status)
+        finally:
+            self.after(250, self.analysis_clock)
 
     def cancel_analysis(self):
         if self.analysis_cancel is not None:
@@ -276,25 +304,30 @@ class App(tk.Tk):
 
     def poll(self):
         try:
-            self.poll_analysis_log()
-        except OSError:
-            pass
-        last = None
-        try:
-            while True:
-                last = self.progress_events.get_nowait()
-        except queue.Empty:
-            pass
-        if last:
-            self.status.set(last)
-            self.dependency_status.set(last)
-        try:
-            done, result, error = self.events.get_nowait()
+            try:
+                self.poll_analysis_log()
+            except Exception:
+                self.analysis_log_error = "Display error"
+                self.note(traceback.format_exc())
+            last = None
+            for _ in range(100):
+                try:
+                    last = self.progress_events.get_nowait()
+                except queue.Empty:
+                    break
+            if last:
+                self.status.set(last)
+                self.dependency_status.set(last)
+            try:
+                done, result, error = self.events.get_nowait()
+            except queue.Empty:
+                return
             self.busy = False
-            for b in self.buttons: b.configure(state="normal")
+            for button in self.buttons:
+                button.configure(state="normal")
             if error:
-                if self.analysis_reader and not self.analysis_reader.finished:
-                    self.analysis_reader.finished = True
+                if self.analysis_cancel is not None:
+                    self.analysis_reader.finish()
                     self.analysis_cancel = None
                     self.cancel_analysis_button.configure(state="disabled")
                     self.analysis_status.set("Analysis failed")
@@ -303,15 +336,19 @@ class App(tk.Tk):
                 messagebox.showerror("Task failed", error)
             else:
                 self.guard(lambda: done(result))
-        except queue.Empty:
-            pass
-        self.after(100, self.poll)
+        finally:
+            self.after(100, self.poll)
 
     def activate(self, p, b):
         self.project = p
         self.folder.set(str(p)); self.binary.set(b)
         self.last_log = None
+        if self.analysis_reader:
+            self.analysis_reader.close()
         self.analysis_reader = None
+        self.analysis_stage = "Ready"
+        self.analysis_progress = None
+        self.analysis_log_error = None
         self.analysis_status.set("Ready")
         self.analysis_log.configure(state="normal")
         self.analysis_log.delete("1.0","end")
@@ -447,7 +484,12 @@ class App(tk.Tk):
             cancel = threading.Event()
             self.analysis_cancel = cancel
             self.analysis_started = time.monotonic()
-            self.analysis_reader = LiveLog(log)
+            if self.analysis_reader:
+                self.analysis_reader.close()
+            self.analysis_reader = LogPump(log)
+            self.analysis_stage = "Starting Ghidra"
+            self.analysis_progress = None
+            self.analysis_log_error = None
             self.analysis_status.set("Starting Ghidra")
             self.analysis_log.configure(state="normal")
             self.analysis_log.delete("1.0","end")
@@ -455,7 +497,7 @@ class App(tk.Tk):
             self.analysis_log.configure(state="disabled")
             self.cancel_analysis_button.configure(state="normal")
             def done(rc):
-                self.analysis_reader.finished = True
+                self.analysis_reader.finish()
                 self.analysis_cancel = None
                 self.cancel_analysis_button.configure(state="disabled")
                 self.refresh()
