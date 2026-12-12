@@ -18,11 +18,12 @@ import dependencies
 import managed_process
 from analysis_run import CANCELLED, PROCESS_TIMEOUT, analysis_options
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300, "appearance": "Light",
-            "ghidra_heap": "2", "analysis_minutes": "15", "full_gba_analysis": "false"}
+            "ghidra_heap": "2", "analysis_minutes": "15", "full_gba_analysis": "false",
+            "android_sdk": "", "android_java": ""}
 ROOT = Path(__file__).resolve().parent
 
 def load_settings():

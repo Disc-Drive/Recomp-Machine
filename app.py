@@ -17,6 +17,9 @@ import appearance
 import managed_process
 import reconstruction
 import native_backends
+import workflow
+import android_build
+import webbrowser
 from live_log import LogPump
 from analysis_run import analysis_options, analysis_result
 
@@ -24,12 +27,13 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Recomp Machine | " + core.VERSION)
-        self.geometry("1180x760")
-        self.minsize(850, 600)
+        self.geometry("1200x800")
+        self.minsize(960, 680)
         self.style = ttk.Style(self)
         self.style.theme_use("clam")
         self.style.configure(".", font=("Segoe UI", 10))
         self.style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"))
+        self.style.layout("Workspace.TNotebook.Tab",[])
         self.settings = core.load_settings()
         self.vars = {k: tk.StringVar(value=str(v)) for k, v in self.settings.items() if k in core.DEFAULTS}
         self.token = tk.StringVar()
@@ -64,6 +68,17 @@ class App(tk.Tk):
         self.runtime_folder = tk.StringVar()
         self.runtime_exe = tk.StringVar()
         self.native_status = tk.StringVar(value="Ready")
+        self.target = tk.StringVar(value="Windows")
+        self.android_runtime = tk.StringVar()
+        self.generate_first = tk.StringVar(value="false")
+        self.project_title = tk.StringVar(value="No project open")
+        self.plan_hint = tk.StringVar(value="Create or open a project to begin")
+        self.artifact_status = tk.StringVar(value="No build yet")
+        self.workflow_events = queue.Queue()
+        self.build_report = None
+        self.current_task = tk.StringVar(value="Ready")
+        self.task_started = None
+        self.task_label = "Ready"
         self.native_cancel = None
         self.native_reader = None
         self.analysis_stage = "Ready"
@@ -72,6 +87,9 @@ class App(tk.Tk):
         self.analysis_status = tk.StringVar(value="Ready")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.make_ui()
+        for variable in self.workflow_vars().values():
+            variable.trace_add("write", self.update_plan)
+        self.binary.trace_add("write", self.update_plan)
         self.apply_appearance()
         self.after(100, self.poll)
         self.after(250, self.analysis_clock)
@@ -88,11 +106,16 @@ class App(tk.Tk):
             self.native_cancel.set()
         if self.native_reader:
             self.native_reader.close()
+        if self.project:
+            try:
+                self.save_project_setup()
+            except OSError:
+                pass
         managed_process.shutdown()
         self.destroy()
 
-    def btn(self, parent, label, func):
-        b = ttk.Button(parent, text=label, command=func)
+    def btn(self, parent, label, func, primary=False):
+        b = ttk.Button(parent, text=label, command=func, style="Primary.TButton" if primary else "TButton")
         b.pack(side="left", padx=(0, 7), pady=4)
         self.buttons.append(b)
         return b
@@ -112,62 +135,107 @@ class App(tk.Tk):
         if p:
             var.set(p)
 
-    def text(self, parent):
-        t = ScrolledText(parent, wrap="none", font=("Consolas", 10), undo=True)
+    def text(self, parent, undo=True):
+        t = ScrolledText(parent, wrap="none", font=("Consolas", 10), undo=undo)
         t.pack(fill="both", expand=True, padx=5, pady=5)
         return t
 
     def make_ui(self):
-        header = ttk.Frame(self, padding=14)
+        header = ttk.Frame(self, padding=(18,12,18,8))
         header.pack(fill="x")
-        ttk.Label(header, text="RECOMP MACHINE", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(header, text="Game decompilation and recompilation").pack(anchor="w")
-        self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill="both", expand=True, padx=14)
-        project, settings, analysis, build, logs, releases = [ttk.Frame(self.tabs, padding=12) for _ in range(6)]
-        for t, label in zip((project, settings, analysis, build, logs, releases), ("Project", "Local AI & tools", "Decompile & reconstruct", "Build / recompile", "Activity", "Updates / Admin")):
-            self.tabs.add(t, text=label)
-        self.field(project, "Project folder", self.folder, lambda: self.choose(self.folder, True))
-        self.field(project, "Original game file", self.binary, lambda: self.choose(self.binary))
-        bar = ttk.Frame(project); bar.pack(fill="x")
-        self.btn(bar, "Create project", self.create_project)
-        self.btn(bar, "Open project", self.load_project)
-        self.btn(bar, "Open in Explorer", self.explore)
-        ttk.Label(project, text="Original game files are not modified.", wraplength=800).pack(anchor="w", pady=14)
-        ttk.Label(project, text="Select a game and create a project to get started.", wraplength=800).pack(anchor="w")
-        appearance_row = ttk.Frame(settings)
+        ttk.Label(header, text="Recomp Machine", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, textvariable=self.project_title, style="Muted.TLabel").pack(side="right")
+        body = ttk.Frame(self, padding=(12,0,12,0)); body.pack(fill="both", expand=True)
+        nav = ttk.Frame(body, padding=(0,8,12,8)); nav.pack(side="left",fill="y")
+        self.tabs = ttk.Notebook(body, style="Workspace.TNotebook")
+        self.tabs.pack(side="left",fill="both",expand=True)
+        project, build, analysis, settings_page, logs, releases = [ttk.Frame(self.tabs,padding=14) for _ in range(6)]
+        self.project_page, self.build_page, self.analysis_page = project, build, analysis
+        self.settings_page, self.activity_page = settings_page, logs
+        self.nav_buttons=[]
+        for page, label in zip((project,build,analysis,settings_page,logs,releases),
+                               ("Project","Build","Analysis","Settings","Activity","Updates")):
+            self.tabs.add(page,text=label)
+            b=ttk.Button(nav,text=label,width=14,style="Nav.TButton",
+                         command=lambda p=page:self.tabs.select(p))
+            b.pack(fill="x",pady=3)
+            self.nav_buttons.append(b)
+        self.tabs.bind("<<NotebookTabChanged>>", self.sync_nav)
+        ttk.Label(project,text="Project",style="Heading.TLabel").pack(anchor="w")
+        game = ttk.LabelFrame(project,text="1  Game",padding=10); game.pack(fill="x",pady=(10,8))
+        self.field(game,"Original game file",self.binary,lambda:self.choose(self.binary))
+        self.field(game,"Project folder",self.folder,lambda:self.choose(self.folder,True))
+        row=ttk.Frame(game); row.pack(fill="x")
+        self.btn(row,"Create project",self.create_project)
+        self.btn(row,"Open project",self.load_project)
+        self.btn(row,"Open folder",self.explore)
+        self.btn(row,"Find existing projects",self.find_projects)
+        target = ttk.LabelFrame(project,text="2  Build target",padding=10); target.pack(fill="x",pady=8)
+        row=ttk.Frame(target); row.pack(fill="x",pady=4)
+        ttk.Label(row,text="Destination",width=22).pack(side="left")
+        ttk.Combobox(row,textvariable=self.target,values=workflow.TARGETS,state="readonly",width=24).pack(side="left")
+        self.field(target,"Runtime project",self.runtime_folder,lambda:self.choose(self.runtime_folder,True))
+        ttk.Label(target,textvariable=self.plan_hint,wraplength=780,style="Muted.TLabel").pack(anchor="w",pady=(5,0))
+        row=ttk.Frame(target); row.pack(fill="x")
+        ttk.Button(row,text="Build setup",command=lambda:self.tabs.select(build)).pack(side="left",pady=4)
+        result=ttk.LabelFrame(project,text="3  Build and test",padding=10); result.pack(fill="x",pady=8)
+        row=ttk.Frame(result); row.pack(fill="x")
+        self.btn(row,"Start build",self.start_workflow,primary=True)
+        self.btn(row,"Play Windows",lambda:self.play_output("Windows"))
+        self.btn(row,"Install Android",lambda:self.play_output("Android"))
+        self.btn(row,"Open output",self.open_artifacts)
+        ttk.Button(row,text="View build log",command=self.view_build_log).pack(side="left",padx=6)
+        ttk.Label(result,textvariable=self.native_status,style="Heading.TLabel",wraplength=780).pack(anchor="w",pady=(8,2))
+        ttk.Label(result,textvariable=self.artifact_status,wraplength=780).pack(anchor="w")
+        self.workflow_bar=ttk.Progressbar(result,mode="indeterminate")
+        self.workflow_bar.pack(fill="x",pady=(10,4))
+
+        settings_tabs=ttk.Notebook(settings_page); settings_tabs.pack(fill="both",expand=True)
+        ai_settings,tool_settings,android_settings=[ttk.Frame(settings_tabs,padding=10) for _ in range(3)]
+        for page,label in zip((ai_settings,tool_settings,android_settings),("Local AI","Tools","Android")):
+            settings_tabs.add(page,text=label)
+        appearance_row = ttk.Frame(ai_settings)
         appearance_row.pack(fill="x", pady=(0, 8))
         ttk.Label(appearance_row, text="Appearance", width=22).pack(side="left")
         selector = ttk.Combobox(appearance_row, textvariable=self.vars["appearance"],
                                 state="readonly", values=("Light","Dark"), width=15)
         selector.pack(side="left")
         selector.bind("<<ComboboxSelected>>", self.change_appearance)
-        self.field(settings, "Local API URL", self.vars["endpoint"])
-        row = ttk.Frame(settings); row.pack(fill="x")
+        self.field(ai_settings, "Local API URL", self.vars["endpoint"])
+        row = ttk.Frame(ai_settings); row.pack(fill="x")
         self.btn(row, "Bionic / LM Studio :1234", lambda: self.vars["endpoint"].set("http://127.0.0.1:1234/v1"))
         self.btn(row, "Bionic :1235", lambda: self.vars["endpoint"].set("http://127.0.0.1:1235/v1"))
         self.btn(row, "Ollama", lambda: self.vars["endpoint"].set("http://127.0.0.1:11434/v1"))
-        self.field(settings, "API token", self.token, secret=True)
-        row = ttk.Frame(settings); row.pack(fill="x", pady=5)
+        self.field(ai_settings, "API token", self.token, secret=True)
+        row = ttk.Frame(ai_settings); row.pack(fill="x", pady=5)
         ttk.Label(row, text="Model ID", width=22).pack(side="left")
         self.model_box = ttk.Combobox(row, textvariable=self.vars["model"])
         self.model_box.pack(side="left", fill="x", expand=True)
         self.btn(row, "List models", self.list_models)
         self.btn(row, "Test inference", self.test_model)
-        self.field(settings, "Max output tokens", self.vars["max_tokens"])
-        self.field(settings, "Timeout in seconds", self.vars["timeout"])
-        self.field(settings, "Ghidra folder", self.vars["ghidra"], lambda: self.choose(self.vars["ghidra"], True))
-        row = ttk.Frame(settings); row.pack(fill="x")
+        self.field(ai_settings, "Max output tokens", self.vars["max_tokens"])
+        self.field(ai_settings, "Timeout in seconds", self.vars["timeout"])
+        self.field(tool_settings, "Ghidra folder", self.vars["ghidra"], lambda: self.choose(self.vars["ghidra"], True))
+        row = ttk.Frame(tool_settings); row.pack(fill="x")
         self.btn(row, "Check Ghidra", self.check_ghidra)
-        self.btn(row, "Save settings", self.save_settings)
-        deps_box = ttk.LabelFrame(settings, text="Managed dependencies", padding=8)
+        deps_box = ttk.LabelFrame(tool_settings, text="Managed dependencies", padding=8)
         deps_box.pack(fill="x", pady=8)
         ttk.Label(deps_box, textvariable=self.dependency_status, wraplength=790).pack(anchor="w")
         row = ttk.Frame(deps_box); row.pack(fill="x")
         self.btn(row, "Download missing tools", self.install_dependencies)
         self.btn(row, "Verify tools", self.verify_dependencies)
         self.btn(row, "Open tools folder", self.open_tools)
-        ttk.Label(settings, text="Enable the local API in Bionic settings and enter its URL.", wraplength=800).pack(anchor="w", pady=15)
+        ttk.Label(ai_settings, text="Enable the local API in Bionic and select your model.", wraplength=800).pack(anchor="w", pady=8)
+        self.field(android_settings,"Android SDK",self.vars["android_sdk"],lambda:self.choose(self.vars["android_sdk"],True))
+        self.field(android_settings,"Gradle JDK",self.vars["android_java"],lambda:self.choose(self.vars["android_java"],True))
+        ttk.Label(android_settings,text="Leave these blank to detect installed tools. Use the JDK required by your runtime project.",wraplength=750).pack(anchor="w",pady=8)
+        row=ttk.Frame(android_settings); row.pack(fill="x")
+        self.btn(row,"Check Android setup",self.check_android)
+        self.btn(row,"Set up Android tools",self.setup_android)
+        self.btn(row,"Review licenses",self.review_android_licenses)
+        ttk.Button(row,text="SDK setup guide",command=lambda:webbrowser.open("https://developer.android.com/studio/projects/install-ndk")).pack(side="left",padx=6)
+        row=ttk.Frame(settings_page); row.pack(fill="x",pady=6)
+        self.btn(row,"Save settings",self.save_settings,primary=True)
         row = ttk.Frame(analysis); row.pack(fill="x")
         ttk.Label(row, text="Import format").pack(side="left", padx=(0, 8))
         ttk.Combobox(row, textvariable=self.platform, state="readonly", values=("GBA raw ARM", "GBA loader", "Automatic", "Custom raw"), width=24).pack(side="left", padx=8)
@@ -175,15 +243,22 @@ class App(tk.Tk):
         self.btn(row, "Refresh functions", self.refresh)
         self.cancel_analysis_button = ttk.Button(row, text="Cancel", command=self.cancel_analysis, state="disabled")
         self.cancel_analysis_button.pack(side="left", padx=4)
-        self.field(analysis, "Custom processor ID", self.processor)
-        self.field(analysis, "Hex base address", self.base)
-        options = ttk.Frame(analysis)
+        advanced = ttk.Frame(analysis)
+        self.field(advanced, "Custom processor ID", self.processor)
+        self.field(advanced, "Hex base address", self.base)
+        options = ttk.Frame(advanced)
         options.pack(fill="x", pady=4)
         ttk.Label(options, text="Memory GB").pack(side="left")
         ttk.Entry(options, textvariable=self.vars["ghidra_heap"], width=5).pack(side="left", padx=6)
         ttk.Label(options, text="Analysis minutes").pack(side="left")
         ttk.Entry(options, textvariable=self.vars["analysis_minutes"], width=5).pack(side="left", padx=6)
         ttk.Checkbutton(options, text="Non-returning functions", variable=self.vars["full_gba_analysis"], onvalue="true", offvalue="false").pack(side="left", padx=8)
+        def toggle_analysis_options():
+            if advanced.winfo_manager():
+                advanced.pack_forget()
+            else:
+                advanced.pack(fill="x", before=workbench)
+        ttk.Button(row, text="Analysis options", command=toggle_analysis_options).pack(side="left", padx=4)
         workbench = ttk.Panedwindow(analysis, orient="vertical")
         workbench.pack(fill="both", expand=True)
         upper = ttk.Frame(workbench)
@@ -201,12 +276,12 @@ class App(tk.Tk):
         self.input = self.text(middle)
         ttk.Label(right, text="Reconstructed code").pack(anchor="w")
         self.output = self.text(right)
-        self.field(analysis, "AI instruction", self.prompt)
-        self.field(analysis, "Save proposal as", self.filename)
+        self.field(advanced, "AI instruction", self.prompt)
+        self.field(advanced, "Save proposal as", self.filename)
         row = ttk.Frame(analysis); row.pack(fill="x")
-        self.btn(row, "Ask local AI", self.ask)
-        self.btn(row, "Save new source file", self.save_code)
-        self.btn(row, "Run reconstruction", self.run_pipeline)
+        self.btn(row, "Reconstruct selected", self.ask)
+        self.btn(row, "Save source", self.save_code)
+        self.btn(row, "Reconstruct all", self.run_pipeline)
         self.btn(row, "Open reconstruction", self.open_reconstruction)
         ttk.Label(analysis, textvariable=self.batch_status, wraplength=950).pack(anchor="w")
         log_header = ttk.Frame(lower)
@@ -217,44 +292,323 @@ class App(tk.Tk):
         self.analysis_log = ScrolledText(lower, height=6, wrap="none", font=("Consolas", 9), undo=False)
         self.analysis_log.pack(fill="both", expand=True, pady=(2, 4))
         self.analysis_log.configure(state="disabled")
-        native = ttk.LabelFrame(build, text="Native recompilation", padding=6)
-        native.pack(fill="x")
-        row = ttk.Frame(native); row.pack(fill="x")
-        ttk.Label(row, text="Backend", width=22).pack(side="left")
-        ttk.Combobox(row, textvariable=self.native_profile, values=native_backends.PROFILES,
-                     state="readonly").pack(side="left",fill="x",expand=True)
-        self.field(native, "Recompiler executable", self.native_tool, lambda: self.choose(self.native_tool))
-        self.field(native, "Game configuration", self.native_config, lambda: self.choose(self.native_config))
-        self.field(native, "Xbox 360 context header", self.native_header, lambda: self.choose(self.native_header))
-        row = ttk.Frame(native); row.pack(fill="x")
-        self.btn(row, "Generate code", lambda: self.run_native("generate"))
-        self.btn(row, "Verify GBA build", lambda: self.run_native("verify"))
-        self.btn(row, "Play GBA build", lambda: self.run_native("play"))
-        self.native_stop = ttk.Button(row, text="Cancel", command=self.cancel_native, state="disabled")
-        self.native_stop.pack(side="left", padx=4)
-        ttk.Label(native, textvariable=self.native_status, wraplength=950).pack(anchor="w")
-        runtime = ttk.Frame(build); runtime.pack(fill="x")
-        self.field(runtime, "Runtime project folder", self.runtime_folder, lambda: self.choose(self.runtime_folder, True))
-        self.field(runtime, "Native game executable", self.runtime_exe, lambda: self.choose(self.runtime_exe))
-        row = ttk.Frame(runtime); row.pack(fill="x")
-        self.btn(row, "Build runtime", self.build_runtime)
-        self.btn(row, "Launch game", self.launch_runtime)
-        ttk.Label(build, text="Custom build commands").pack(anchor="w")
-        ttk.Label(build, text="Enter build arguments as a JSON array.", wraplength=850).pack(anchor="w", pady=5)
-        self.field(build, "Build arguments", self.command)
-        row = ttk.Frame(build); row.pack(fill="x")
-        self.btn(row, "Compile C object", lambda: self.command.set('["clang", "-c", "source/reconstructed.c", "-o", "reconstructed.obj"]'))
-        self.btn(row, "Build C executable", lambda: self.command.set('["clang", "source/reconstructed.c", "-o", "game.exe"]'))
-        self.btn(row, "CMake configure", lambda: self.command.set('["cmake", "-S", "source", "-B", "build", "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]'))
-        self.btn(row, "CMake build", lambda: self.command.set('["cmake", "--build", "build", "--config", "Release"]'))
-        row = ttk.Frame(build); row.pack(fill="x")
-        self.btn(row, "Run command", self.build)
-        self.btn(row, "Send build log to AI", self.repair)
-        self.build_output = self.text(build)
-        self.log = self.text(logs)
+        self.build_tabs=ttk.Notebook(build); self.build_tabs.pack(fill="both",expand=True)
+        setup, advanced_build, build_log=[ttk.Frame(self.build_tabs,padding=10) for _ in range(3)]
+        self.build_log_page=build_log
+        for page,label in zip((setup,advanced_build,build_log),("Build setup","Advanced tools","Build log")):
+            self.build_tabs.add(page,text=label)
+        ttk.Label(setup,text="Build setup",style="Heading.TLabel").pack(anchor="w",pady=(0,8))
+        row=ttk.Frame(setup); row.pack(fill="x",pady=4)
+        ttk.Label(row,text="Original platform backend",width=22).pack(side="left")
+        ttk.Combobox(row,textvariable=self.native_profile,values=native_backends.PROFILES,state="readonly").pack(side="left",fill="x",expand=True)
+        self.field(setup,"Recompiler executable",self.native_tool,lambda:self.choose(self.native_tool))
+        self.field(setup,"Game configuration",self.native_config,lambda:self.choose(self.native_config))
+        self.field(setup,"Xbox 360 context header",self.native_header,lambda:self.choose(self.native_header))
+        ttk.Checkbutton(setup,text="Generate code before building the runtime",variable=self.generate_first,onvalue="true",offvalue="false").pack(anchor="w",pady=6)
+        self.field(setup,"Windows runtime",self.runtime_folder,lambda:self.choose(self.runtime_folder,True))
+        self.field(setup,"Android runtime",self.android_runtime,lambda:self.choose(self.android_runtime,True))
+        self.field(setup,"Windows game executable",self.runtime_exe,lambda:self.choose(self.runtime_exe))
+        ttk.Label(setup,text="Android uses the runtime's Gradle project. Windows uses its CMake project. Leave Android runtime blank to use the same source folder.",wraplength=780,style="Muted.TLabel").pack(anchor="w",pady=6)
+        row=ttk.Frame(setup); row.pack(fill="x")
+        self.btn(row,"Start build",self.start_workflow,primary=True)
+        self.btn(row,"Save project setup",lambda:self.guard(self.save_project_setup))
+        ttk.Label(advanced_build,text="Individual tools",style="Heading.TLabel").pack(anchor="w")
+        row=ttk.Frame(advanced_build); row.pack(fill="x")
+        self.btn(row,"Generate code",lambda:self.run_native("generate"))
+        self.btn(row,"Verify GBA build",lambda:self.run_native("verify"))
+        self.btn(row,"Play GBA build",lambda:self.run_native("play"))
+        row=ttk.Frame(advanced_build); row.pack(fill="x")
+        self.btn(row,"Build Windows runtime",self.build_runtime)
+        self.btn(row,"Launch executable",self.launch_runtime)
+        ttk.Label(advanced_build,text="Custom build command").pack(anchor="w",pady=(12,2))
+        self.field(advanced_build,"Arguments",self.command)
+        row=ttk.Frame(advanced_build); row.pack(fill="x")
+        self.btn(row,"Compile C object",lambda:self.command.set('["clang","-c","source/reconstructed.c","-o","reconstructed.obj"]'))
+        self.btn(row,"Run command",self.build)
+        self.btn(row,"Send log to AI",self.repair)
+        row=ttk.Frame(build_log); row.pack(fill="x")
+        ttk.Label(row,textvariable=self.native_status).pack(side="left",fill="x",expand=True)
+        self.native_stop=ttk.Button(row,text="Cancel",command=self.cancel_native,state="disabled"); self.native_stop.pack(side="right")
+        ttk.Button(row,text="Open full log",command=self.open_build_log).pack(side="right",padx=6)
+        self.btn(row,"Diagnose with AI",self.diagnose_build)
+        self.build_output=self.text(build_log,undo=False)
+        self.log=self.text(logs,undo=False)
         self.log.configure(state="disabled")
-        self.release_panel = ReleasePanel(self, releases)
-        ttk.Label(self, textvariable=self.status, padding=10).pack(fill="x")
+        self.release_panel=ReleasePanel(self,releases)
+        footer=ttk.Frame(self,padding=(14,8)); footer.pack(fill="x")
+        ttk.Label(footer,textvariable=self.current_task).pack(side="left",padx=(0,10))
+        ttk.Label(footer,textvariable=self.status,style="Muted.TLabel").pack(side="left",fill="x",expand=True)
+        self.global_stop=ttk.Button(footer,text="Stop",command=self.stop_active,state="disabled"); self.global_stop.pack(side="right")
+        self.sync_nav()
+
+    def sync_nav(self,event=None):
+        selected=self.tabs.select()
+        for page,button in zip(self.tabs.tabs(),self.nav_buttons):
+            button.configure(style="SelectedNav.TButton" if page==selected else "Nav.TButton")
+
+    def workflow_vars(self):
+        return {"target":self.target,"backend":self.native_profile,"tool":self.native_tool,
+                "config":self.native_config,"header":self.native_header,"runtime":self.runtime_folder,
+                "android_runtime":self.android_runtime,"executable":self.runtime_exe,
+                "generate_first":self.generate_first}
+
+    def project_options(self):
+        return {key:variable.get() for key,variable in self.workflow_vars().items()}
+
+    def update_plan(self,*args):
+        if not self.project:
+            self.plan_hint.set("Create or open a project to begin")
+            return
+        options=self.project_options()
+        backend=workflow.profile(options,self.binary.get())
+        platform=backend if backend!="Custom" else "Custom platform"
+        if options["target"]=="Windows" and backend==native_backends.PROFILES[1] and not options["runtime"]:
+            hint="Translate and compare game behavior with the upstream runtime"
+        elif "Android" in options["target"] and not (options["android_runtime"] or options["runtime"]):
+            hint="Select an Android runtime project"
+        elif options["target"]!="Android" and not options["runtime"]:
+            hint="Select a Windows runtime project"
+        else:
+            hint="Build the selected runtime project"
+        self.plan_hint.set(platform+" | "+hint)
+
+    def save_project_setup(self):
+        workflow.save(self.require_project(),self.project_options())
+
+    def view_build_log(self):
+        self.tabs.select(self.build_page)
+        self.build_tabs.select(self.build_log_page)
+        if not self.native_reader and self.last_log and self.last_log.is_file():
+            self.replace(self.build_output,"")
+            self.native_reader=LogPump(self.last_log)
+            self.native_reader.finish()
+
+    def open_build_log(self):
+        def go():
+            if not self.last_log or not self.last_log.is_file():
+                raise ValueError("No build log available")
+            os.startfile(str(self.last_log))
+        self.guard(go)
+
+    def stop_active(self):
+        self.cancel_analysis()
+        self.cancel_native()
+        self.global_stop.configure(state="disabled")
+
+    def start_workflow(self):
+        def go():
+            if self.busy:
+                return
+            project=self.require_project()
+            _,binary=core.open_project(project)
+            options=self.project_options()
+            backend,steps,_=workflow.plan(options,binary)
+            sdk=self.vars["android_sdk"].get()
+            java=self.vars["android_java"].get()
+            keys=list(workflow.required(options,binary))
+            if "Android" in options["target"]:
+                keys.extend(android_build.missing(sdk,java))
+            self.save_project_setup()
+            def begin():
+                if "Android" in options["target"]:
+                    self.prepare_android(sdk,java,lambda:self.run_workflow_task(project,binary,options,sdk,java))
+                else:
+                    self.run_workflow_task(project,binary,options,sdk,java)
+            self.with_dependencies(keys,begin)
+        self.guard(go)
+
+    def run_workflow_task(self,project,binary,options,sdk,java):
+        import uuid
+        cancel=threading.Event()
+        self.native_cancel=cancel
+        log=project/"logs"/("workflow-"+uuid.uuid4().hex[:12]+".log")
+        self.last_log=log
+        if self.native_reader:
+            self.native_reader.close()
+        self.native_reader=LogPump(log)
+        self.replace(self.build_output,"")
+        self.native_status.set("Starting build")
+        self.build_report=None
+        self.artifact_status.set("Build in progress")
+        self.native_stop.configure(state="normal")
+        def done(result):
+            rc,report=result
+            self.native_reader.finish()
+            self.native_cancel=None
+            self.native_stop.configure(state="disabled")
+            self.build_report=report
+            self.native_status.set("Cancelled" if cancel.is_set() else "Build finished" if rc==0 else "Build failed")
+            self.update_artifacts()
+            self.note(self.native_status.get()+"\nLog: "+str(log))
+        self.task("Building game",lambda:workflow.run(project,binary,options,sdk,java,cancel,log,self.workflow_events.put),done)
+
+    def update_artifacts(self):
+        report=self.build_report or {}
+        files=[Path(p) for p in report.get("artifacts",[]) if Path(p).is_file()]
+        if files:
+            self.artifact_status.set("Output: "+", ".join(p.name for p in files))
+        elif report.get("runtime_build"):
+            self.artifact_status.set("Output: "+report["runtime_build"])
+        elif report.get("steps"):
+            self.artifact_status.set("No verified output")
+        else:
+            self.artifact_status.set("No build yet")
+
+    def open_artifacts(self):
+        def go():
+            project=self.require_project()
+            report=self.build_report or {}
+            files=[Path(p) for p in report.get("artifacts",[]) if Path(p).is_file()]
+            if files:
+                folder=files[0].parent
+            else:
+                folder=Path(report.get("runtime_build") or report.get("native_folder") or project/"artifacts")
+            if not folder.is_dir():
+                raise ValueError("Build the game first")
+            os.startfile(str(folder))
+        self.guard(go)
+
+    def play_output(self,target):
+        def go():
+            project=self.require_project()
+            _,binary=core.open_project(project)
+            if target=="Android":
+                paths=[p for p in (self.build_report or {}).get("artifacts",[]) if p.lower().endswith(".apk") and Path(p).is_file()]
+                if len(paths)==1:
+                    apk=paths[0]
+                else:
+                    apk=filedialog.askopenfilename(initialdir=str(project/"artifacts"/"android"),filetypes=[("Android APK","*.apk")])
+                    if not apk:return
+                sdk=self.vars["android_sdk"].get()
+                self.native_task("Installing APK",lambda cancel,log:(android_build.install(apk,sdk,cancel,log),str(Path(apk).parent)))
+            elif self.runtime_exe.get():
+                self.launch_runtime()
+            elif len([p for p in (self.build_report or {}).get("artifacts",[]) if p.lower().endswith(".exe") and Path(p).is_file()])==1:
+                path=next(p for p in self.build_report["artifacts"] if p.lower().endswith(".exe") and Path(p).is_file())
+                self.runtime_exe.set(path)
+                self.save_project_setup()
+                self.launch_runtime()
+            elif workflow.profile(self.project_options(),binary)==native_backends.PROFILES[1] and not self.runtime_folder.get():
+                self.run_native("play")
+            else:
+                folder=(self.build_report or {}).get("runtime_build",self.runtime_folder.get())
+                path=filedialog.askopenfilename(initialdir=folder,filetypes=[("Windows executable","*.exe")])
+                if path:
+                    self.runtime_exe.set(path)
+                    self.save_project_setup()
+                    self.launch_runtime()
+        self.guard(go)
+
+    def prepare_android(self,sdk_choice,java_choice,action):
+        sdk=android_build.sdk_root(sdk_choice)
+        java=android_build.java_root(java_choice)
+        if not (sdk/"licenses"/"android-sdk-license").is_file():
+            if not messagebox.askyesno("Android SDK licenses","Open the SDK license review? The build continues after you accept the required licenses."):
+                self.artifact_status.set("Android setup required")
+                return
+            self.task("Reviewing Android SDK licenses",lambda:android_build.licenses(sdk,java),
+                lambda result:action() if (sdk/"licenses"/"android-sdk-license").is_file() else self.note("Android SDK licenses required"))
+        else:
+            action()
+
+    def setup_android(self):
+        def go():
+            sdk_choice=self.vars["android_sdk"].get()
+            java_choice=self.vars["android_java"].get()
+            def setup():
+                def install():
+                    sdk=android_build.sdk_root(sdk_choice)
+                    java=android_build.java_root(java_choice)
+                    manager=android_build.sdk_manager(sdk)
+                    self.task("Installing Android platform tools",
+                        lambda:managed_process.run(["cmd.exe","/d","/v:off","/c","sdkmanager.bat","--install","platform-tools"],
+                            cwd=str(manager.parent),env=android_build.environment(sdk,java),
+                            capture_output=True,text=True,timeout=1800,creationflags=__import__("subprocess").CREATE_NO_WINDOW,check=True),
+                        lambda result:self.note("Android platform tools ready"))
+                self.prepare_android(sdk_choice,java_choice,install)
+            self.with_dependencies(android_build.missing(sdk_choice,java_choice),setup)
+        self.guard(go)
+
+    def review_android_licenses(self):
+        def go():
+            sdk_choice=self.vars["android_sdk"].get()
+            java_choice=self.vars["android_java"].get()
+            def review():
+                sdk=android_build.sdk_root(sdk_choice)
+                java=android_build.java_root(java_choice)
+                self.task("Reviewing Android SDK licenses",lambda:android_build.licenses(sdk,java),
+                    lambda result:self.note("SDK license review finished"))
+            self.with_dependencies(android_build.missing(sdk_choice,java_choice),review)
+        self.guard(go)
+
+    def check_android(self):
+        def go():
+            sdk=android_build.sdk_root(self.vars["android_sdk"].get())
+            java=android_build.java_root(self.vars["android_java"].get())
+            status="SDK and JDK detected"
+            if not list(sdk.glob("build-tools/*/lib/apksigner.jar")):
+                status+=" | Build Tools required by Gradle"
+            if not (sdk/"platform-tools"/"adb.exe").is_file():
+                status+=" | ADB missing"
+            self.note(status+"\nSDK: "+str(sdk)+"\nJDK: "+str(java))
+        self.guard(go)
+
+    def find_projects(self):
+        def go():
+            project=self.require_project()
+            _,binary=core.open_project(project)
+            backend=workflow.profile(self.project_options(),binary)
+            def done(result):
+                matched,refs=result
+                items=([matched] if matched else [])+refs
+                window=tk.Toplevel(self); window.title("Existing projects"); window.geometry("720x330")
+                frame=ttk.Frame(window,padding=16); frame.pack(fill="both",expand=True)
+                ttk.Label(frame,text="Exact ROM revision match" if matched else "Platform references",style="Heading.TLabel").pack(anchor="w")
+                ttk.Label(frame,text="Select a project to review its build requirements.",wraplength=660).pack(anchor="w",pady=6)
+                box=tk.Listbox(frame,exportselection=False,height=7); box.pack(fill="both",expand=True)
+                for name,url in items:box.insert("end",name+" | "+url)
+                if items:box.selection_set(0)
+                def open_selected():
+                    selected=box.curselection()
+                    if selected:webbrowser.open(items[selected[0]][1])
+                ttk.Button(frame,text="Open project",command=open_selected).pack(side="left",pady=8)
+                def search_more():
+                    from urllib.parse import urlencode
+                    name=Path(binary).stem
+                    webbrowser.open("https://github.com/search?"+urlencode({"q":name+" recomp","type":"repositories"}))
+                ttk.Button(frame,text="Search GitHub",command=search_more).pack(side="left",padx=8,pady=8)
+                ttk.Button(frame,text="Close",command=window.destroy).pack(side="right",pady=8)
+                appearance.apply(window,self.style,self.vars["appearance"].get())
+            self.task("Identifying game",lambda:workflow.identify(binary,backend),done)
+        self.guard(go)
+
+    def diagnose_build(self):
+        def go():
+            project=self.require_project()
+            if not self.last_log or not self.last_log.is_file():
+                raise ValueError("Run a build first")
+            client=self.client()
+            model=self.vars["model"].get()
+            limit=int(self.vars["max_tokens"].get())
+            options=self.project_options()
+            log=core.tail(self.last_log,24000)
+            prompt=("Review the following native game build diagnostics. Explain the first root cause, "
+                    "give the smallest corrective steps, and distinguish missing runtime support from "
+                    "compiler or tool setup issues. Do not claim game behavior is verified. "
+                    "Do not issue commands automatically.\nProject settings:\n"+
+                    json.dumps(options)+"\nBUILD LOG:\n"+log)
+            def work():
+                selected=model
+                if not selected:
+                    models=client.models()
+                    if len(models)!=1:raise ValueError("Select a local AI model")
+                    selected=models[0]
+                return client.chat(selected,prompt,limit)
+            def done(result):
+                self.note("AI build diagnosis\n"+result[0])
+                self.tabs.select(self.activity_page)
+            self.task("Diagnosing build",work,done)
+        self.guard(go)
 
     def apply_appearance(self):
         appearance.apply(self,self.style,self.vars["appearance"].get())
@@ -282,6 +636,12 @@ class App(tk.Tk):
     def task(self, label, work, done):
         if self.busy: return
         self.busy = True
+        self.task_started = time.monotonic()
+        self.task_label = label
+        self.current_task.set(label)
+        self.workflow_bar.start(12)
+        if self.analysis_cancel is not None or self.batch_cancel is not None or self.native_cancel is not None:
+            self.global_stop.configure(state="normal")
         for b in self.buttons: b.configure(state="disabled")
         self.note(label)
         def worker():
@@ -324,6 +684,9 @@ class App(tk.Tk):
 
     def analysis_clock(self):
         try:
+            if self.busy and self.task_started is not None:
+                elapsed = int(time.monotonic()-self.task_started)
+                self.current_task.set("%s | %02d:%02d" % (self.task_label,elapsed//60,elapsed%60))
             if self.analysis_cancel is not None and self.analysis_started is not None:
                 elapsed = int(time.monotonic() - self.analysis_started)
                 stage = "Cancelling" if self.analysis_cancel.is_set() else self.analysis_stage
@@ -363,6 +726,12 @@ class App(tk.Tk):
                 self.note(traceback.format_exc())
             for _ in range(50):
                 try:
+                    stage = self.workflow_events.get_nowait()
+                except queue.Empty:
+                    break
+                self.native_status.set(stage)
+            for _ in range(50):
+                try:
                     message = self.batch_events.get_nowait()
                 except queue.Empty:
                     break
@@ -381,6 +750,9 @@ class App(tk.Tk):
             except queue.Empty:
                 return
             self.busy = False
+            self.workflow_bar.stop()
+            self.current_task.set("Ready")
+            self.global_stop.configure(state="disabled")
             for button in self.buttons:
                 button.configure(state="normal")
             if error:
@@ -390,6 +762,7 @@ class App(tk.Tk):
                         self.native_reader.finish()
                     self.native_stop.configure(state="disabled")
                     self.native_status.set("Task failed. See Activity.")
+                    self.artifact_status.set("Build stopped. See build log.")
                 if self.batch_cancel is not None:
                     self.batch_cancel = None
                     self.batch_status.set("Reconstruction stopped. See Activity.")
@@ -408,8 +781,11 @@ class App(tk.Tk):
             self.after(100, self.poll)
 
     def activate(self, p, b):
+        if self.project:
+            self.save_project_setup()
         self.project = p
         self.folder.set(str(p)); self.binary.set(b)
+        self.project_title.set(p.name)
         self.last_log = None
         if self.analysis_reader:
             self.analysis_reader.close()
@@ -420,13 +796,23 @@ class App(tk.Tk):
         self.analysis_status.set("Ready")
         self.batch_status.set("Ready")
         self.batch_folder = None
-        self.native_profile.set("Automatic")
-        self.native_config.set("")
-        self.native_header.set("")
-        self.native_tool.set("")
-        self.runtime_folder.set("")
-        self.runtime_exe.set("")
+        options = workflow.load(p)
+        for key,variable in self.workflow_vars().items():
+            variable.set(options[key])
         self.native_status.set("Ready")
+        self.build_report = None
+        self.artifact_status.set("No build yet")
+        try:
+            self.build_report = json.loads((p/"artifacts"/"last-build.json").read_text(encoding="utf-8"))
+        except (OSError,ValueError):
+            pass
+        if self.build_report:
+            saved_log=Path(self.build_report.get("log",""))
+            if saved_log.is_file() and saved_log.resolve().is_relative_to((p/"logs").resolve()):
+                self.last_log=saved_log
+            self.native_status.set(self.build_report.get("status","Ready"))
+        self.update_artifacts()
+        self.update_plan()
         if self.native_reader:
             self.native_reader.close()
             self.native_reader = None
@@ -436,6 +822,7 @@ class App(tk.Tk):
         self.replace(self.input, ""); self.replace(self.output, ""); self.replace(self.build_output, "")
         self.refresh()
         self.note("Project: " + str(p))
+        self.tabs.select(self.project_page)
 
     def create_project(self):
         def go():
@@ -675,7 +1062,7 @@ class App(tk.Tk):
     def show_proposal(self, result):
         self.replace(self.output, core.code_only(result[0]))
         self.note("AI response ready. Status: " + str(result[1]) + "")
-        self.tabs.select(2)
+        self.tabs.select(self.analysis_page)
 
     def ask(self):
         def go():

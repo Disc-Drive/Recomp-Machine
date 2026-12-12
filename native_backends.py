@@ -97,7 +97,7 @@ def gba_workspace(project, binary, config=""):
     p.mkdir(parents=True, exist_ok=True)
     return p
 
-def run(profile, action, project, binary, chosen, config, header, cancel, log):
+def run(profile, action, project, binary, chosen, config, header, cancel, log, append=False):
     binary = existing_file(binary, "game file")
     tool = executable(profile, chosen)
     if profile == PROFILES[1]:
@@ -113,7 +113,7 @@ def run(profile, action, project, binary, chosen, config, header, cancel, log):
         else:
             args = codegen_command(profile, tool, binary, config, header)
             artifact.unlink(missing_ok=True)
-        rc = core.run_command(args,cwd,log,timeout=86400,cancel=cancel,env_override=env)
+        rc = core.run_command(args,cwd,log,timeout=86400,cancel=cancel,env_override=env,append=append)
         if rc == 0 and action == "generate" and not artifact.is_file():
             raise RuntimeError("Native library was not produced")
         if rc == 0 and action == "verify" and "verify MATCH" not in core.tail(log,100000):
@@ -123,4 +123,4 @@ def run(profile, action, project, binary, chosen, config, header, cancel, log):
         raise ValueError("Build and launch the game's runtime project for this backend")
     cfg = existing_file(config,"game configuration TOML")
     args = codegen_command(profile,tool,binary,config,header)
-    return core.run_command(args,cfg.parent,log,timeout=86400,cancel=cancel),str(cfg.parent)
+    return core.run_command(args,cfg.parent,log,timeout=86400,cancel=cancel,append=append),str(cfg.parent)

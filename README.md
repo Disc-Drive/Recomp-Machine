@@ -1,4 +1,4 @@
-# Recomp Machine v0.6.0
+# Recomp Machine v0.7.0
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -7,6 +7,20 @@ Use **Local AI & tools > Appearance** to switch between Light and Dark. Changes 
 Ghidra analysis uses the installed Ghidra Java launcher directly, avoiding Windows batch parsing of paths with spaces and parentheses. The Check Ghidra action uses the same launcher.
 
 The Decompile & reconstruct tab includes a resizable live analysis log and export counts. Log reads run in a separate worker, and the elapsed clock runs independently of log output. Temporary log access errors are reported without stopping progress updates. The full log is saved in the project analysis folder. Open full log opens the original file.
+
+## Guided project workflow
+
+The Project page is the starting point. Create or open a project, select a Windows or Android destination, choose an existing runtime project if needed, and select Start build. Build setup stores backend overrides, game configuration, runtime paths, and optional native code generation per project. Analysis, local AI, and manual commands remain available separately. The sidebar, persistent task status, Stop button, and dedicated build log work across pages.
+
+Find existing projects computes the original file's SHA-1 locally and shows exact known revision matches from a small curated catalog and platform references. It does not download or execute arbitrary third-party repositories. For other games, consult the upstream recompiler and prepare the appropriate runtime project.
+
+The guided Windows route for GBA without an external runtime generates native code and compares 600 frames. It does not prove full game compatibility. Other backends use an existing CMake runtime, optionally generating code first. CMake and Gradle reuse incremental output. A project report records completed steps and artifacts. Diagnose with AI sends the build log and settings to the configured local model; it does not automatically execute model-generated commands.
+
+### Android
+
+Select Android or Windows and Android. Select a trusted runtime with an existing Android Gradle wrapper, either at the project root or under android. In Settings > Android, use the installed SDK and a Gradle-compatible JDK, typically 17 or 21. If missing, Recomp Machine offers the official SDK command line tools and Temurin JDK 17 only when building Android or explicitly setting up Android. SDK license review is interactive. The setup button also installs platform tools for ADB. The build uses the runtime's Gradle configuration and assembleDebug. Gradle can provision configured SDK/NDK packages after licenses have been accepted. The runtime must already include or generate its native game code and Android host. Use upstream-specific preparation steps when required.
+
+The APK is checked for archive integrity, an ARM64 ELF library and a valid signature using apksigner before being copied to artifacts/android. Install Android installs a selected APK over ADB. Play Windows opens the native runtime. Debug APKs use the runtime's debug signing setup; production signing remains the runtime project's responsibility. A runtime with split APKs may require its own installation command. This workflow does not automatically port unsupported games or construct missing Android runtimes.
 
 ## Native recompilation backends
 

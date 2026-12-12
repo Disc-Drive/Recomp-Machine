@@ -105,6 +105,28 @@ def reconstruct(project, export, client, model, limit, cancel, notify, compiler)
                 diagnostics = core.tail(log,12000) if log.is_file() else "Compiler produced no object"
                 record["state"]="review"
                 record["detail"]=diagnostics[-12000:]
+                if not cancel.is_set():
+                    notify("Repairing compile errors: "+f.name)
+                    original=dst.with_suffix(".first.c")
+                    atomic_text(original,candidate)
+                    repair_prompt=("Repair this C17 candidate using the compiler diagnostics. Preserve original behavior. "
+                        "Never invent missing implementations or delete functionality just to compile. Return only C.\n\n"
+                        "ORIGINAL DECOMPILATION:\n"+src+"\n\nCANDIDATE:\n"+candidate+"\n\nDIAGNOSTICS:\n"+diagnostics)
+                    try:
+                        repaired=code_response(client.chat(model,repair_prompt,limit))
+                        if cancel.is_set():break
+                        atomic_text(dst,repaired)
+                        obj.unlink(missing_ok=True)
+                        retry_log=log.with_suffix(".retry.log")
+                        rc=compiler(dst,obj,retry_log,cancel)
+                        if not rc and obj.is_file():
+                            record["state"]="compiled"
+                            record.pop("detail",None)
+                            record["repaired"]=True
+                        else:
+                            record["detail"]=core.tail(retry_log,12000) if retry_log.is_file() else "Repair did not compile"
+                    except Exception as repair_error:
+                        record["detail"]=str(repair_error)[:12000]
             else:
                 record["state"]="compiled"
         except Exception as exc:

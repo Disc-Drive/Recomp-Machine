@@ -23,9 +23,9 @@ class ReconstructionTests(unittest.TestCase):
                 return 1
             result=reconstruct(p,export,model,"local",256,cancel,lambda msg:None,compiler)
             self.assertEqual((result["compiled"],result["review"]),(1,1))
-            self.assertEqual(model.chat.call_count,2)
-            result=reconstruct(p,export,model,"local",256,cancel,lambda msg:None,compiler)
             self.assertEqual(model.chat.call_count,3)
+            result=reconstruct(p,export,model,"local",256,cancel,lambda msg:None,compiler)
+            self.assertEqual(model.chat.call_count,5)
             self.assertEqual(result["compiled"],1)
     def test_cancel_before_inference(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -27,9 +27,11 @@ SPECS = {
     "git": ("MinGit", "cmd/git.exe"),
     "gba_recomp": ("gba-recomp", "recomp.exe"),
     "psx_recomp": ("PSXRecomp", "psxrecomp-game.exe"),
+    "android_sdk": ("Android SDK command line tools", "cmdline-tools/latest/bin/sdkmanager.bat"),
+    "android_java": ("Eclipse Temurin JDK 17", "bin/java.exe"),
 }
 RUNTIME = ("java", "ghidra", "llvm", "cmake", "ninja", "gh", "git")
-HOSTS = {"github.com", "api.github.com", "api.adoptium.net",
+HOSTS = {"github.com", "api.github.com", "api.adoptium.net", "dl.google.com",
          "release-assets.githubusercontent.com", "objects.githubusercontent.com",
          "github-releases.githubusercontent.com"}
 MAX_ARCHIVE = 3 * 1024**3
@@ -73,11 +75,16 @@ def asset_for(repo, pattern, tag=None, allow_prerelease=False):
             "size":int(a["size"]), "version":release["tag_name"]}
 
 def resolve(key):
-    if key == "java":
-        entries = metadata("https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse")
+    if key in ("java", "android_java"):
+        major = "25" if key == "java" else "17"
+        entries = metadata("https://api.adoptium.net/v3/assets/latest/"+major+"/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse")
         entry = entries[0]
         pkg = entry["binary"]["package"]
         return {"url":check_url(pkg["link"]), "sha256":pkg["checksum"].lower(), "size":int(pkg["size"]), "version":entry["release_name"]}
+    if key == "android_sdk":
+        return {"url":"https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip",
+                "sha256":"90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a",
+                "size":None,"max_size":256*1024**2,"version":"15859902"}
     if key == "ghidra":
         return asset_for("NationalSecurityAgency/ghidra", r"ghidra_12\.2_PUBLIC_\d+\.zip", "Ghidra_12.2_build")
     if key == "llvm":
@@ -110,6 +117,8 @@ def location(key):
         if key in ("gba_recomp", "psx_recomp") and data.get("version") != {"gba_recomp":"v0.4","psx_recomp":"v0.3.7-alpha"}[key]:
             return None
         if key == "java" and java_major(root) < 25:
+            return None
+        if key == "android_java" and java_major(root) != 17:
             return None
         path = root / SPECS[key][1]
         return path if path.is_file() else None
@@ -219,7 +228,8 @@ def ghidra_root():
 
 def download(spec, dest, progress):
     size = spec["size"]
-    if not 0 < size <= MAX_ARCHIVE or not re.fullmatch(r"[0-9a-f]{64}", spec["sha256"]):
+    maximum = size if size is not None else spec["max_size"]
+    if not 0 < maximum <= MAX_ARCHIVE or not re.fullmatch(r"[0-9a-f]{64}", spec["sha256"]):
         raise ValueError("Invalid upstream size or digest.")
     count = 0
     h = hashlib.sha256()
@@ -230,14 +240,14 @@ def download(spec, dest, progress):
             if not data:
                 break
             count += len(data)
-            if count > size:
+            if count > maximum:
                 raise ValueError("Download exceeds expected length.")
             h.update(data)
             f.write(data)
             if time.monotonic() - last > .4:
-                progress("Downloading: %.1f / %.1f MB" % (count/1e6,size/1e6))
+                progress("Downloading: %.1f MB" % (count/1e6) if size is None else "Downloading: %.1f / %.1f MB" % (count/1e6,size/1e6))
                 last = time.monotonic()
-    if count != size or h.hexdigest() != spec["sha256"]:
+    if (size is not None and count != size) or h.hexdigest() != spec["sha256"]:
         raise ValueError("Download size or SHA-256 mismatch.")
 
 def safe_extract(archive, root):
@@ -271,6 +281,14 @@ def safe_extract(archive, root):
 
 def find_root(extracted, key):
     rel = SPECS[key][1]
+    if key == "android_sdk":
+        source = extracted/"cmdline-tools"
+        if not (source/"bin"/"sdkmanager.bat").is_file():
+            raise ValueError("Android SDK Manager was not found")
+        root = extracted/"sdk-root"
+        (root/"cmdline-tools").mkdir(parents=True)
+        source.rename(root/"cmdline-tools"/"latest")
+        return root
     for p in [extracted, *[c for c in extracted.iterdir() if c.is_dir()]]:
         if (p / rel).is_file():
             return p
@@ -287,7 +305,7 @@ def install_one(key, progress):
         return existing
     progress("Checking " + SPECS[key][0] + "")
     spec = resolve(key)
-    if shutil.disk_usage(BASE).free < spec["size"] * 5 + 512*1024**2:
+    if shutil.disk_usage(BASE).free < (spec["size"] or spec["max_size"]) * 5 + 512*1024**2:
         raise RuntimeError("Insufficient free disk space for " + key)
     with tempfile.TemporaryDirectory(prefix=".setup-", dir=BASE) as tmp:
         stage = Path(tmp)

@@ -37,6 +37,16 @@ def apply(root, style, name):
                   foreground=[("readonly", fg), ("disabled", p["muted"])],
                   selectbackground=[("!disabled", p["selected"])],
                   selectforeground=[("!disabled", p["selectfg"])])
+    style.configure("Heading.TLabel",font=("Segoe UI",13,"bold"),background=bg,foreground=fg)
+    style.configure("Muted.TLabel",background=bg,foreground=p["muted"])
+    style.configure("Primary.TButton",background=p["accent"],foreground="#111827" if name=="Dark" else "#ffffff",padding=(14,8))
+    style.map("Primary.TButton",background=[("disabled",bg),("active",p["selected"])],
+              foreground=[("disabled",p["muted"]),("active",p["selectfg"])])
+    style.configure("Nav.TButton",anchor="w",padding=(12,11),background=bg,foreground=fg)
+    style.configure("SelectedNav.TButton",anchor="w",padding=(12,11),background=p["selected"],foreground=p["selectfg"])
+    style.map("SelectedNav.TButton",background=[("active",p["hover"])])
+    style.layout("Workspace.TNotebook.Tab",[])
+    style.configure("Workspace.TNotebook",background=bg,borderwidth=0,tabmargins=0)
     style.configure("TNotebook.Tab", background=p["panel"], foreground=fg, padding=(11, 8))
     style.map("TNotebook.Tab", background=[("selected", p["selected"]), ("active", p["hover"])],
               foreground=[("selected", p["selectfg"])])
