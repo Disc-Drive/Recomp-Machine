@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - name: Test and build Windows executable with bundled scripts
+      - name: Test and package Recomp Machine for Windows
         run: python build_windows.py --skip-tool-setup
       - name: Check release bundle
         run: |

@@ -54,6 +54,7 @@ def main():
     subprocess.run([str(python), "-m", "pip", "install", "-r", str(ROOT / "requirements-build.txt")], check=True, cwd=ROOT)
     subprocess.run([str(python), "-m", "unittest", "discover", "-s", "tests", "-v"], check=True, cwd=ROOT)
     subprocess.run([str(python), "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+        "--additional-hooks-dir", str(ROOT / "packaging_hooks"),
         "--name", "RecompMachine", "--noupx", "--add-data", str(ROOT / "ghidra_scripts") + ":ghidra_scripts",
         "--distpath", str(DIST), "--workpath", str(ROOT / "build" / "pyinstaller"),
         "--specpath", str(ROOT / "build"), str(ROOT / "app.py")], check=True, cwd=ROOT)

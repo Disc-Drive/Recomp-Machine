@@ -7,7 +7,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 
 def main():
-    paths = sorted(ROOT.glob("*.py")) + sorted((ROOT / "tests").rglob("*.py"))
+    paths = sorted(ROOT.glob("*.py")) + sorted((ROOT / "packaging_hooks").glob("*.py")) + sorted((ROOT / "tests").rglob("*.py"))
     with tempfile.TemporaryDirectory() as directory:
         for index, path in enumerate(paths):
             py_compile.compile(str(path), cfile=str(Path(directory) / f"{index}.pyc"), doraise=True)
