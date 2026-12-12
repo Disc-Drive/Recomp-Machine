@@ -19,7 +19,7 @@ class ReleasePanel:
         self.admin_buttons = []
         ttk.Label(parent, text="Installed version: " + core.VERSION + "  |  " + rm.REPO,
                   font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(0, 7))
-        ttk.Label(parent, text="Local builds • GitHub Releases • No GitHub Actions").pack(anchor="w")
+        ttk.Label(parent, text="Local builds and releases").pack(anchor="w")
         login = ttk.LabelFrame(parent, text="GitHub authentication", padding=8)
         login.pack(fill="x", pady=6)
         ttk.Label(login, textvariable=self.auth).pack(anchor="w")
@@ -34,17 +34,17 @@ class ReleasePanel:
         app.btn(row, "Check for updates", self.check_update)
         app.btn(row, "Download & install", self.install)
         app.btn(row, "Roll back previous EXE", self.rollback)
-        admin = ttk.LabelFrame(parent, text="Administrator — release management", padding=8)
+        admin = ttk.LabelFrame(parent, text="Release management", padding=8)
         admin.pack(fill="both", expand=True, pady=6)
         ttk.Label(admin, textvariable=self.source, wraplength=850).pack(anchor="w")
         ttk.Label(admin, textvariable=self.built, wraplength=850).pack(anchor="w")
-        ttk.Label(admin, text="Requires Git, GitHub CLI, Python 3.11+ and repository ADMIN/MAINTAIN access. Pull uses a separate managed checkout and configures GitHub CLI as Git credential helper.", wraplength=850).pack(anchor="w", pady=4)
+        ttk.Label(admin, text="Publishing requires GitHub admin or maintainer access.", wraplength=850).pack(anchor="w", pady=4)
         row = ttk.Frame(admin); row.pack(fill="x")
         app.btn(row, "Pull latest source", self.pull)
         app.btn(row, "Build EXE + run tests", self.build)
         app.btn(row, "Open local build folder", self.open_dist)
         app.btn(row, "Install build Python", self.install_python)
-        ttk.Label(admin, text="Release notes (version comes from source code; existing tags are never overwritten)").pack(anchor="w")
+        ttk.Label(admin, text="Release notes").pack(anchor="w")
         self.notes = ScrolledText(admin, height=4, wrap="word")
         self.notes.pack(fill="both", expand=True, pady=3)
         row = ttk.Frame(admin); row.pack(fill="x")
@@ -54,31 +54,31 @@ class ReleasePanel:
     def install_python(self):
         if not messagebox.askyesno("Install build Python", "Install Python for local release building using Windows Package Manager if it is missing?"):
             return
-        self.app.task("Installing build Python if needed…", dependencies.install_admin_python, self.app.note)
+        self.app.task("Installing Python", dependencies.install_admin_python, self.app.note)
 
     def check_access(self):
         def done(p):
-            self.auth.set("Authenticated: " + str(p) + (" — release management enabled" if p in rm.ADMIN else " — download only"))
+            self.auth.set("Authenticated: " + str(p) + (". Publishing enabled" if p in rm.ADMIN else ". Download only"))
             self.app.note(self.auth.get())
-        self.app.task("Checking GitHub access…", rm.permission, done)
+        self.app.task("Checking access", rm.permission, done)
 
     def pull(self):
-        if not messagebox.askokcancel("Pull source", "Configure GitHub CLI as Git credential helper and pull the trusted main branch into:\n" + str(rm.CHECKOUT)):
+        if not messagebox.askokcancel("Pull source", "Download the latest source and configure GitHub authentication? Source folder:\n" + str(rm.CHECKOUT)):
             return
         def done(commit):
             self.source.set("Source: main @ " + commit[:12])
-            self.built.set("Build or validate a matching executable before publishing.")
+            self.built.set("Build required")
             self.app.note(self.source.get())
-        self.app.task("Pulling source locally…", rm.sync_source, done)
+        self.app.task("Downloading source", rm.sync_source, done)
 
     def build(self):
-        if not messagebox.askokcancel("Build local EXE", "Build the synchronized source on this PC? The build installs free PyInstaller dependencies if needed, runs tests and smoke-tests the executable."):
+        if not messagebox.askokcancel("Build local EXE", "Build and test the executable?"):
             return
         def done(result):
             data, log = result
-            self.built.set("Built v" + data["version"] + " @ " + data["commit"][:12] + " — tests and EXE smoke test passed")
+            self.built.set("Built v" + data["version"] + " @ " + data["commit"][:12] + ". Tests passed")
             self.app.note(self.built.get() + "\nLog: " + str(log))
-        self.app.task("Building locally (see Activity for result)…", rm.build_source, done)
+        self.app.task("Building executable", rm.build_source, done)
 
     def open_dist(self):
         def go():
@@ -91,9 +91,9 @@ class ReleasePanel:
 
     def publish(self):
         notes = self.notes.get("1.0", "end-1c").strip()
-        if not messagebox.askyesno("Publish GitHub release", "Publish the verified local EXE and checksum manifest as a new release on " + rm.REPO + "? This does not run GitHub Actions or overwrite existing releases."):
+        if not messagebox.askyesno("Publish GitHub release", "Publish a new release to " + rm.REPO + "?"):
             return
-        self.app.task("Publishing release directly to GitHub…", lambda: rm.publish(notes),
+        self.app.task("Publishing release", lambda: rm.publish(notes),
                       lambda url: self.app.note("Published: " + url))
 
     def check_update(self):
@@ -102,7 +102,7 @@ class ReleasePanel:
             tag = info["tagName"]
             self.available.set(("Update available: " if rm.newer(tag) else "No newer release: ") + tag)
             self.app.note(self.available.get())
-        self.app.task("Checking stable GitHub releases…", rm.latest, done)
+        self.app.task("Checking for updates", rm.latest, done)
 
     def install(self):
         def go():
@@ -110,17 +110,17 @@ class ReleasePanel:
             if not self.info or not rm.newer(self.info["tagName"]):
                 raise ValueError("Check for updates and select a newer release first.")
             tag = self.info["tagName"]
-            if not messagebox.askyesno("Download update", "Download " + tag + " from the authenticated private repository?"):
+            if not messagebox.askyesno("Download update", "Download " + tag + "?"):
                 return
             def done(result):
                 import shutil
                 stage, data = result
-                if not messagebox.askyesno("Install verified update", "Checksum verified for " + tag + ". Close the app and replace the executable? A previous copy will be retained."):
+                if not messagebox.askyesno("Install verified update", "Ready to install " + tag + ". Restart and install the update?"):
                     shutil.rmtree(stage, ignore_errors=True)
                     return
                 rm.install(stage, tag)
                 self.app.destroy()
-            self.app.task("Downloading and verifying " + tag + "…", lambda: rm.download(tag), done)
+            self.app.task("Downloading " + tag, lambda: rm.download(tag), done)
         self.app.guard(go)
 
     def rollback(self):

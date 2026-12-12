@@ -19,7 +19,7 @@ BASE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine" 
 SPECS = {
     "java": ("Eclipse Temurin JDK 21", "bin/java.exe"),
     "ghidra": ("Ghidra 12.1.4", "support/analyzeHeadless.bat"),
-    "llvm": ("LLVM-MinGW (Clang + linker + Windows SDK-compatible libraries)", "bin/clang.exe"),
+    "llvm": ("LLVM-MinGW", "bin/clang.exe"),
     "cmake": ("CMake", "bin/cmake.exe"),
     "ninja": ("Ninja", "ninja.exe"),
     "gh": ("GitHub CLI", "bin/gh.exe"),
@@ -189,7 +189,7 @@ def install_one(key, progress):
     if location(key):
         progress(SPECS[key][0] + " already installed.")
         return location(key)
-    progress("Resolving " + SPECS[key][0] + "…")
+    progress("Checking " + SPECS[key][0] + "")
     spec = resolve(key)
     if shutil.disk_usage(BASE).free < spec["size"] * 5 + 512*1024**2:
         raise RuntimeError("Insufficient free disk space for " + key)
@@ -197,7 +197,7 @@ def install_one(key, progress):
         stage = Path(tmp)
         archive = stage / "download.zip"
         download(spec, archive, lambda msg: progress(SPECS[key][0] + ": " + msg))
-        progress("Verified SHA-256; extracting " + SPECS[key][0] + "…")
+        progress("Extracting " + SPECS[key][0] + "")
         extracted = stage / "unpacked"
         extracted.mkdir()
         safe_extract(archive, extracted)
@@ -266,8 +266,8 @@ def verify_tools():
         if r.returncode:
             raise RuntimeError("Compiler/linker test failed: " + r.stderr)
         subprocess.run([str(p/"test.exe")], env=env, check=True, timeout=30, creationflags=flags)
-    reports.append("Native C compilation, linking and execution passed.")
-    reports.append("Ghidra launcher present; full analysis not tested.")
+    reports.append("Compiler test passed.")
+    reports.append("Ghidra installed. Analysis not tested.")
     return "\n".join(reports)
 
 def install_admin_python():
@@ -282,7 +282,7 @@ def install_admin_python():
                 pass
     winget = shutil.which("winget")
     if not winget:
-        raise RuntimeError("Windows App Installer (winget) is missing. Install it from Microsoft Store.")
+        raise RuntimeError("Install Windows App Installer from Microsoft Store.")
     flags = subprocess.CREATE_NO_WINDOW
     r = subprocess.run([winget,"install","--id","Python.Python.3.13","--exact","--source","winget",
                         "--scope","user","--accept-package-agreements","--accept-source-agreements"],

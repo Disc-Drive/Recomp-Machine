@@ -47,7 +47,7 @@ def tool(name):
     p = dependencies.tool(name)
     if not p:
         # Winget or Python installers may have updated PATH after app launch.
-        raise RuntimeError("Install " + name + " and restart Recomp Machine so PATH is refreshed.")
+        raise RuntimeError("Install " + name + " and restart Recomp Machine.")
     return p
 
 def command(args, cwd=None, timeout=180):
@@ -58,7 +58,7 @@ def command(args, cwd=None, timeout=180):
         errors="replace", timeout=timeout, check=False,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     if r.returncode:
-        raise RuntimeError("%s failed (%d):\n%s" % (Path(args[0]).name, r.returncode, r.stdout[-12000:]))
+        raise RuntimeError("%s failed with exit code %d:\n%s" % (Path(args[0]).name, r.returncode, r.stdout[-12000:]))
     return r.stdout.strip()
 
 def gh(*args):
@@ -70,7 +70,7 @@ def permission():
 def require_admin():
     p = permission()
     if p not in ADMIN:
-        raise PermissionError("GitHub repository ADMIN or MAINTAIN access is required; current permission: " + str(p))
+        raise PermissionError("Admin or maintainer access required. Current access: " + str(p))
     return p
 
 def start_login():
@@ -92,7 +92,7 @@ def validate_checkout():
     if remote.lower() not in ("https://github.com/disc-drive/recomp-machine.git", "https://github.com/disc-drive/recomp-machine"):
         raise RuntimeError("Unexpected source remote: " + remote)
     if git("branch", "--show-current") != BRANCH or git("status", "--porcelain"):
-        raise RuntimeError("Release checkout must be clean and on main. Local modifications are not discarded.")
+        raise RuntimeError("Switch to main and save or commit local changes first.")
     return git("rev-parse", "HEAD")
 
 def remote_main():
@@ -158,7 +158,7 @@ def publish(notes):
         raise RuntimeError("Build is stale or was not made from this checkout.")
     tag = "v" + data["version"]
     if git("ls-remote", "--tags", "origin", "refs/tags/" + tag):
-        raise RuntimeError("Tag " + tag + " already exists. Bump VERSION in core.py before a new release.")
+        raise RuntimeError("Tag " + tag + " already exists. Increase the version before publishing.")
     # Never overwrite a release or asset. gh creates a draft while uploading assets.
     return gh("release", "create", tag, str(dist / ASSET), str(dist / MANIFEST),
               "--repo", REPO, "--target", commit, "--title", "Recomp Machine " + tag,

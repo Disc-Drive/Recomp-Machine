@@ -12,7 +12,7 @@ import uuid
 import sys
 import dependencies
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RecompMachine"
 DEFAULTS = {"endpoint": "http://127.0.0.1:1234/v1", "model": "",
             "ghidra": "", "max_tokens": 2048, "timeout": 300}
@@ -42,7 +42,7 @@ class LocalLLM:
         except ValueError:
             local = host.lower() == "localhost"
         if u.scheme not in ("http", "https") or not local or u.username or u.password or u.query or u.fragment:
-            raise ValueError("Use a loopback HTTP(S) API address, e.g. http://127.0.0.1:1234/v1")
+            raise ValueError("Use a local HTTP or HTTPS address such as http://127.0.0.1:1234/v1")
         self.base = endpoint.strip().rstrip("/")
         if not self.base.endswith("/v1"):
             self.base += "/v1"
@@ -137,10 +137,10 @@ def ghidra_command(ghidra, project, binary, platform, processor="", base=""):
     args = [exe, str(run), "game", "-import", str(b), "-scriptPath",
             str(ROOT / "ghidra_scripts"), "-postScript", "ExportFunctions.java", str(export),
             "-analysisTimeoutPerFile", "900"]
-    if platform == "GBA (raw ARM)":
+    if platform == "GBA raw ARM":
         processor, base = "ARM:LE:32:v4t", "08000000"
         args += ["-preScript", "SeedGba.java"]
-    if platform in ("GBA (raw ARM)", "Custom raw"):
+    if platform in ("GBA raw ARM", "Custom raw"):
         base = base.strip().removeprefix("0x")
         if not processor.strip() or not base or any(c not in "0123456789abcdefABCDEF" for c in base):
             raise ValueError("Raw import requires a Ghidra processor ID and hexadecimal base.")
@@ -181,7 +181,7 @@ def run_command(args, cwd, log, timeout=1800):
             else:
                 proc.kill()
             proc.wait()
-            raise RuntimeError("Tool timed out; see " + str(log))
+            raise RuntimeError("Tool timed out. Log: " + str(log))
 
 def tail(path, limit=16000):
     with Path(path).open("rb") as f:

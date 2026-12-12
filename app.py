@@ -27,16 +27,16 @@ class App(tk.Tk):
         self.token = tk.StringVar()
         self.folder = tk.StringVar()
         self.binary = tk.StringVar()
-        self.platform = tk.StringVar(value="GBA (raw ARM)")
+        self.platform = tk.StringVar(value="GBA raw ARM")
         self.processor = tk.StringVar(value="ARM:LE:32:v4t")
         self.base = tk.StringVar(value="08000000")
-        self.status = tk.StringVar(value="Ready — create or open a project")
+        self.status = tk.StringVar(value="Ready")
         self.prompt = tk.StringVar(value="Reconstruct this function as portable C. Explain assumptions in C comments.")
         self.filename = tk.StringVar(value="reconstructed.c")
         self.command = tk.StringVar(value='["clang", "-c", "source/reconstructed.c", "-o", "reconstructed.obj"]')
         self.events = queue.Queue()
         self.progress_events = queue.Queue()
-        self.dependency_status = tk.StringVar(value="Checking required tools…")
+        self.dependency_status = tk.StringVar(value="Checking tools")
         self.busy = False
         self.buttons = []
         self.project = None
@@ -51,7 +51,7 @@ class App(tk.Tk):
 
     def close(self):
         if self.busy:
-            messagebox.showinfo("Task running", "Wait for the local task to complete or time out before closing.")
+            messagebox.showinfo("Task running", "A task is running. Close the app when it finishes.")
             return
         self.destroy()
 
@@ -68,7 +68,7 @@ class App(tk.Tk):
         e = ttk.Entry(row, textvariable=var, show="*" if secret else "")
         e.pack(side="left", fill="x", expand=True)
         if browse:
-            self.btn(row, "Browse…", browse)
+            self.btn(row, "Browse", browse)
         return e
 
     def choose(self, var, directory=False):
@@ -85,7 +85,7 @@ class App(tk.Tk):
         header = ttk.Frame(self, padding=14)
         header.pack(fill="x")
         ttk.Label(header, text="RECOMP MACHINE", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(header, text="Local AI  /  Reverse engineering  /  Native porting workbench").pack(anchor="w")
+        ttk.Label(header, text="Game decompilation and recompilation").pack(anchor="w")
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=14)
         project, settings, analysis, build, logs, releases = [ttk.Frame(self.tabs, padding=12) for _ in range(6)]
@@ -97,14 +97,14 @@ class App(tk.Tk):
         self.btn(bar, "Create project", self.create_project)
         self.btn(bar, "Open project", self.load_project)
         self.btn(bar, "Open in Explorer", self.explore)
-        ttk.Label(project, text="Original game files are read-only inputs. Each analysis run gets its own folder.", wraplength=800).pack(anchor="w", pady=14)
-        ttk.Label(project, text="Workflow: connect local AI → import/decompile → inspect and reconstruct functions → build and test.", wraplength=800).pack(anchor="w")
+        ttk.Label(project, text="Original game files are not modified.", wraplength=800).pack(anchor="w", pady=14)
+        ttk.Label(project, text="Select a game and create a project to get started.", wraplength=800).pack(anchor="w")
         self.field(settings, "Local API URL", self.vars["endpoint"])
         row = ttk.Frame(settings); row.pack(fill="x")
         self.btn(row, "Bionic / LM Studio :1234", lambda: self.vars["endpoint"].set("http://127.0.0.1:1234/v1"))
         self.btn(row, "Bionic :1235", lambda: self.vars["endpoint"].set("http://127.0.0.1:1235/v1"))
         self.btn(row, "Ollama", lambda: self.vars["endpoint"].set("http://127.0.0.1:11434/v1"))
-        self.field(settings, "API token (optional)", self.token, secret=True)
+        self.field(settings, "API token", self.token, secret=True)
         row = ttk.Frame(settings); row.pack(fill="x", pady=5)
         ttk.Label(row, text="Model ID", width=22).pack(side="left")
         self.model_box = ttk.Combobox(row, textvariable=self.vars["model"])
@@ -112,7 +112,7 @@ class App(tk.Tk):
         self.btn(row, "List models", self.list_models)
         self.btn(row, "Test inference", self.test_model)
         self.field(settings, "Max output tokens", self.vars["max_tokens"])
-        self.field(settings, "API timeout (seconds)", self.vars["timeout"])
+        self.field(settings, "Timeout in seconds", self.vars["timeout"])
         self.field(settings, "Ghidra folder", self.vars["ghidra"], lambda: self.choose(self.vars["ghidra"], True))
         row = ttk.Frame(settings); row.pack(fill="x")
         self.btn(row, "Check Ghidra", self.check_ghidra)
@@ -124,15 +124,15 @@ class App(tk.Tk):
         self.btn(row, "Download missing tools", self.install_dependencies)
         self.btn(row, "Verify tools", self.verify_dependencies)
         self.btn(row, "Open tools folder", self.open_tools)
-        ttk.Label(deps_box, text="Ghidra, Java, Clang/MinGW, CMake, Ninja, GitHub CLI and MinGit are managed locally. No administrator elevation needed.", wraplength=790).pack(anchor="w")
-        ttk.Label(settings, text="Bionic: Settings → Local Model API → enable the local server. Copy its displayed URL. API token is never saved.", wraplength=800).pack(anchor="w", pady=15)
+        ttk.Label(deps_box, text="Tools are installed automatically.", wraplength=790).pack(anchor="w")
+        ttk.Label(settings, text="Enable the local API in Bionic settings and enter its URL.", wraplength=800).pack(anchor="w", pady=15)
         row = ttk.Frame(analysis); row.pack(fill="x")
         ttk.Label(row, text="Import format").pack(side="left", padx=(0, 8))
-        ttk.Combobox(row, textvariable=self.platform, state="readonly", values=("GBA (raw ARM)", "Auto (PE/ELF etc.)", "Custom raw"), width=24).pack(side="left", padx=8)
+        ttk.Combobox(row, textvariable=self.platform, state="readonly", values=("GBA raw ARM", "Automatic", "Custom raw"), width=24).pack(side="left", padx=8)
         self.btn(row, "Run Ghidra analysis", self.analyze)
         self.btn(row, "Refresh functions", self.refresh)
         self.field(analysis, "Custom processor ID", self.processor)
-        self.field(analysis, "Custom base (hex)", self.base)
+        self.field(analysis, "Hex base address", self.base)
         panes = ttk.Panedwindow(analysis, orient="horizontal"); panes.pack(fill="both", expand=True)
         left, middle, right = [ttk.Frame(panes) for _ in range(3)]
         for p, weight in ((left, 1), (middle, 3), (right, 3)): panes.add(p, weight=weight)
@@ -140,17 +140,17 @@ class App(tk.Tk):
         self.function_list = tk.Listbox(left, font=("Consolas", 9), exportselection=False)
         self.function_list.pack(fill="both", expand=True)
         self.function_list.bind("<<ListboxSelect>>", self.select_function)
-        ttk.Label(middle, text="Ghidra C-like output / input context").pack(anchor="w")
+        ttk.Label(middle, text="Decompiled code").pack(anchor="w")
         self.input = self.text(middle)
-        ttk.Label(right, text="AI proposal — editable, not automatically applied").pack(anchor="w")
+        ttk.Label(right, text="Reconstructed code").pack(anchor="w")
         self.output = self.text(right)
         self.field(analysis, "AI instruction", self.prompt)
         self.field(analysis, "Save proposal as", self.filename)
         row = ttk.Frame(analysis); row.pack(fill="x")
         self.btn(row, "Ask local AI", self.ask)
         self.btn(row, "Save new source file", self.save_code)
-        ttk.Label(build, text="Run an installed compiler, CMake, or an existing static recompiler.").pack(anchor="w")
-        ttk.Label(build, text="Enter a JSON argument array. Commands run in the project folder, not through an AI-controlled shell.", wraplength=850).pack(anchor="w", pady=5)
+        ttk.Label(build, text="Build source code or run a recompiler.").pack(anchor="w")
+        ttk.Label(build, text="Enter build arguments as a JSON array.", wraplength=850).pack(anchor="w", pady=5)
         self.field(build, "Build arguments", self.command)
         row = ttk.Frame(build); row.pack(fill="x")
         self.btn(row, "Compile C object", lambda: self.command.set('["clang", "-c", "source/reconstructed.c", "-o", "reconstructed.obj"]'))
@@ -242,7 +242,7 @@ class App(tk.Tk):
 
     def client(self):
         timeout = int(self.vars["timeout"].get())
-        if not 1 <= timeout <= 3600: raise ValueError("Timeout must be 1–3600 seconds.")
+        if not 1 <= timeout <= 3600: raise ValueError("Enter a timeout from 1 to 3600 seconds.")
         return core.LocalLLM(self.vars["endpoint"].get(), self.token.get(), timeout)
 
     def list_models(self):
@@ -251,8 +251,8 @@ class App(tk.Tk):
             def done(models):
                 self.model_box.configure(values=models)
                 if models and self.vars["model"].get() not in models: self.vars["model"].set(models[0])
-                self.note("Local API connected; %d models found." % len(models))
-            self.task("Discovering models…", client.models, done)
+                self.note("Connected. Models found: %d" % len(models))
+            self.task("Finding models", client.models, done)
         self.guard(go)
 
     def test_model(self):
@@ -261,20 +261,20 @@ class App(tk.Tk):
     def ask_task(self, prompt, done):
         client, model = self.client(), self.vars["model"].get()
         limit = int(self.vars["max_tokens"].get())
-        if not 1 <= limit <= 32768: raise ValueError("Output token limit must be 1–32768.")
-        self.task("Running local inference…", lambda: client.chat(model, prompt, limit), done)
+        if not 1 <= limit <= 32768: raise ValueError("Enter a token limit from 1 to 32768.")
+        self.task("Running local AI", lambda: client.chat(model, prompt, limit), done)
 
     def save_settings(self):
         def go():
             self.client()
             core.save_settings({k: v.get() for k,v in self.vars.items()})
-            self.note("Settings saved locally (token excluded).")
+            self.note("Settings saved")
         self.guard(go)
 
     def refresh_dependencies(self):
         state = dependencies.status()
         missing = [dependencies.SPECS[k][0] for k,v in state.items() if not v]
-        self.dependency_status.set("Missing: " + ", ".join(missing) if missing else "All managed tools installed. Verify tools to check execution.")
+        self.dependency_status.set("Missing: " + ", ".join(missing) if missing else "All tools installed")
         managed = dependencies.ghidra_root()
         existing = self.vars["ghidra"].get().strip()
         if managed and (not existing or not Path(existing).exists()):
@@ -289,18 +289,18 @@ class App(tk.Tk):
     def install_dependencies(self):
         if all(dependencies.status().values()):
             self.refresh_dependencies()
-            self.note("All managed tools already installed.")
+            self.note("All tools installed")
             return
-        if not messagebox.askyesno("Set up Recomp Machine", "Download and configure the free tools required for decompilation, native builds and updates? This is a large one-time download (allow several GB of disk space). Existing managed tools are reused."):
+        if not messagebox.askyesno("Set up Recomp Machine", "Download missing tools? Several GB of disk space may be required."):
             return
         def done(result):
             self.refresh_dependencies()
             core.save_settings({k:v.get() for k,v in self.vars.items()})
-            self.note("Dependencies installed and saved. Use Verify tools for a native compiler smoke test.")
-        self.task("Downloading missing dependencies…", lambda: dependencies.install_all(self.progress_events.put), done)
+            self.note("Tools installed")
+        self.task("Downloading tools", lambda: dependencies.install_all(self.progress_events.put), done)
 
     def verify_dependencies(self):
-        self.task("Testing managed tools…", dependencies.verify_tools, self.note)
+        self.task("Testing tools", dependencies.verify_tools, self.note)
 
     def open_tools(self):
         def go():
@@ -325,7 +325,7 @@ class App(tk.Tk):
                     messagebox.showwarning("No completed export", "Check Activity and Ghidra log.")
                 else:
                     self.note((export / "summary.txt").read_text(encoding="utf-8"))
-            self.task("Ghidra is analyzing; output: " + str(log), lambda: core.run_command(args, p, log), done)
+            self.task("Analyzing game. Log: " + str(log), lambda: core.run_command(args, p, log), done)
         self.guard(go)
 
     def refresh(self):
@@ -351,14 +351,14 @@ class App(tk.Tk):
 
     def show_proposal(self, result):
         self.replace(self.output, core.code_only(result[0]))
-        self.note("AI proposal ready. Finish reason: " + str(result[1]) + ". Review before saving.")
+        self.note("AI response ready. Status: " + str(result[1]) + "")
         self.tabs.select(2)
 
     def ask(self):
         def go():
             code = self.input.get("1.0", "end-1c")
             if not code.strip(): raise ValueError("Select a function or paste source first.")
-            if len(code) > 60000: raise ValueError("Select a smaller code excerpt (60,000 character limit).")
+            if len(code) > 60000: raise ValueError("Select no more than 60,000 characters.")
             self.ask_task(self.prompt.get() + "\n\nSOURCE DATA:\n" + code, self.show_proposal)
         self.guard(go)
 
@@ -376,15 +376,15 @@ class App(tk.Tk):
             args = json.loads(self.command.get())
             if not isinstance(args, list) or not args or any(not isinstance(a,str) or not a for a in args):
                 raise ValueError("Build arguments must be a JSON array of strings.")
-            if not messagebox.askokcancel("Run local tool", "Execute this command in the project folder?\n\n" + repr(args)):
+            if not messagebox.askokcancel("Run local tool", "Run this command?\n\n" + repr(args)):
                 return
             import uuid
             log = p / "logs" / ("build-" + uuid.uuid4().hex[:12] + ".log")
             self.last_log = log
             def done(rc):
                 self.replace(self.build_output, core.tail(log, 50000))
-                self.note("Build exit %d — %s" % (rc, log))
-            self.task("Running local build tool…", lambda: core.run_command(args, p, log), done)
+                self.note("Build exit code: %d. Log: %s" % (rc, log))
+            self.task("Building", lambda: core.run_command(args, p, log), done)
         self.guard(go)
 
     def repair(self):

@@ -1,4 +1,4 @@
-# Recomp Machine — v0.3.0
+# Recomp Machine v0.3.1
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
