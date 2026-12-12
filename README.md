@@ -1,4 +1,4 @@
-# Recomp Machine v0.7.0
+# Recomp Machine v0.7.1
 
 Windows 11 desktop prototype for local AI-assisted reverse engineering and native porting. It integrates existing tools rather than writing a new decompiler or compiler.
 
@@ -112,3 +112,7 @@ No GitHub Actions workflow is included. Do not commit ROMs, game assets, Ghidra 
 Third-party tools retain their own licenses. This repository does not distribute their binaries or game assets.
 
 For Pokémon Emerald, use a matching build of the existing pret/pokeemerald project as a reference for function coverage and names. Compare the ROM revision and symbol addresses before using it as ground truth. Recomp Machine does not yet import that project's symbol map or verify equivalent behavior automatically.
+
+### Startup diagnostics
+
+Start Recomp Machine.cmd displays startup stages before the GUI appears. Source validation remains part of executable packaging rather than every app launch. Tool detection runs in a separate worker after the window is created. If startup stalls, `%LOCALAPPDATA%/RecompMachine/startup.log` records the last stage and a stack trace every 20 seconds until the window is ready.

@@ -1,4 +1,9 @@
 """Recomp Machine desktop application. Start with pythonw app.py on Windows."""
+import startup
+if __name__ == "__main__":
+    import sys
+    startup.begin()
+    sys.excepthook = startup.failure
 import json
 import os
 from pathlib import Path
@@ -23,8 +28,12 @@ import webbrowser
 from live_log import LogPump
 from analysis_run import analysis_options, analysis_result
 
+if __name__ == "__main__":
+    startup.stage("Application modules loaded")
+
 class App(tk.Tk):
     def __init__(self):
+        startup.stage("Opening window")
         super().__init__()
         self.title("Recomp Machine | " + core.VERSION)
         self.geometry("1200x800")
@@ -33,7 +42,7 @@ class App(tk.Tk):
         self.style.theme_use("clam")
         self.style.configure(".", font=("Segoe UI", 10))
         self.style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"))
-        self.style.layout("Workspace.TNotebook.Tab",[])
+        startup.stage("Loading settings")
         self.settings = core.load_settings()
         self.vars = {k: tk.StringVar(value=str(v)) for k, v in self.settings.items() if k in core.DEFAULTS}
         self.token = tk.StringVar()
@@ -86,14 +95,48 @@ class App(tk.Tk):
         self.analysis_log_error = None
         self.analysis_status = tk.StringVar(value="Ready")
         self.protocol("WM_DELETE_WINDOW", self.close)
+        startup.stage("Creating workspace")
         self.make_ui()
         for variable in self.workflow_vars().values():
             variable.trace_add("write", self.update_plan)
         self.binary.trace_add("write", self.update_plan)
+        startup.stage("Applying appearance")
         self.apply_appearance()
         self.after(100, self.poll)
         self.after(250, self.analysis_clock)
-        self.refresh_dependencies()
+        self.dependency_events = queue.Queue()
+        self.after(100, self.poll_startup_dependencies)
+        self.after(150, self.startup_dependencies)
+        self.after_idle(startup.ready)
+
+    def report_callback_exception(self, exc_type, exc, tb):
+        startup.failure(exc_type, exc, tb)
+        try:
+            self.note("Error: " + str(exc))
+        except Exception:
+            pass
+
+    def startup_dependencies(self):
+        def work():
+            try:
+                self.dependency_events.put((dependencies.status(), dependencies.ghidra_root(), None))
+            except Exception as error:
+                self.dependency_events.put((None, None, str(error)))
+        threading.Thread(target=work, daemon=True, name="Tool detection").start()
+
+    def poll_startup_dependencies(self):
+        try:
+            state, managed, error = self.dependency_events.get_nowait()
+        except queue.Empty:
+            self.after(100, self.poll_startup_dependencies)
+            return
+        if self.busy:
+            return
+        if error:
+            self.dependency_status.set("Tool check unavailable")
+            startup.stage("Tool detection: " + error)
+        else:
+            self.show_dependency_status(state, managed)
 
     def close(self):
         if self.analysis_cancel is not None:
@@ -872,12 +915,13 @@ class App(tk.Tk):
         self.guard(go)
 
     def refresh_dependencies(self):
-        state = dependencies.status()
+        self.show_dependency_status(dependencies.status(), dependencies.ghidra_root())
+
+    def show_dependency_status(self, state, managed):
         missing = [dependencies.SPECS[k][0] for k,v in state.items() if not v and k in dependencies.RUNTIME]
         self.dependency_status.set("Missing: " + ", ".join(missing) if missing else "All tools installed")
-        managed = dependencies.ghidra_root()
         existing = self.vars["ghidra"].get().strip()
-        if managed and (not existing or not Path(existing).exists()):
+        if managed and not existing:
             self.vars["ghidra"].set(managed)
 
     def with_dependencies(self, keys, action):
@@ -1226,4 +1270,8 @@ if __name__ == "__main__":
             raise SystemExit(3)
         test_app.destroy()
         raise SystemExit(0)
-    App().mainloop()
+    try:
+        App().mainloop()
+    except Exception:
+        startup.failure(*sys.exc_info())
+        raise SystemExit(1)

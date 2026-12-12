@@ -45,7 +45,7 @@ def apply(root, style, name):
     style.configure("Nav.TButton",anchor="w",padding=(12,11),background=bg,foreground=fg)
     style.configure("SelectedNav.TButton",anchor="w",padding=(12,11),background=p["selected"],foreground=p["selectfg"])
     style.map("SelectedNav.TButton",background=[("active",p["hover"])])
-    style.layout("Workspace.TNotebook.Tab",[])
+    style.layout("Workspace.TNotebook.Tab",[("null", {"sticky":"nswe"})])
     style.configure("Workspace.TNotebook",background=bg,borderwidth=0,tabmargins=0)
     style.configure("TNotebook.Tab", background=p["panel"], foreground=fg, padding=(11, 8))
     style.map("TNotebook.Tab", background=[("selected", p["selected"]), ("active", p["hover"])],
@@ -65,24 +65,17 @@ def apply(root, style, name):
         elif isinstance(w, tk.Scrollbar):
             w.configure(background=p["panel"], activebackground=p["hover"],
                         troughcolor=bg, highlightbackground=bg, relief="flat", borderwidth=0)
-        elif isinstance(w, ttk.Combobox):
-            # The popdown is a separate Tk window, not a normal ttk child.
-            try:
-                pop = w.tk.call("ttk::combobox::PopdownWindow", str(w))
-                w.tk.call(str(pop)+".f.l", "configure", "-background", field, "-foreground", fg,
-                          "-selectbackground", p["selected"], "-selectforeground", p["selectfg"])
-            except tk.TclError:
-                pass
         for child in w.winfo_children():
             walk(child)
     walk(root)
     if os.name == "nt":
-        try:
-            import ctypes
-            root.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
-            value = ctypes.c_int(name == "Dark")
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20,
-                ctypes.byref(value), ctypes.sizeof(value))
-        except (OSError, AttributeError):
-            pass
+        def title_bar():
+            try:
+                import ctypes
+                hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+                value = ctypes.c_int(name == "Dark")
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20,
+                    ctypes.byref(value), ctypes.sizeof(value))
+            except (OSError, AttributeError, tk.TclError):
+                pass
+        root.after_idle(title_bar)
